@@ -23,7 +23,7 @@ only after that check, so a refused or truncated reply never surfaces as invalid
 output.
 
 Related ADRs: 0007 (always stream, amended), 0012 (provider-neutral LLM call
-contract).
+contract, amended for structured outputs).
 """
 
 import logging

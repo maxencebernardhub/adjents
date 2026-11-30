@@ -20,7 +20,8 @@ unusable response at once, and its two subclasses `LLMRefusalError` and
 `LLMTruncatedError`, to handle one case; `LLMOutputValidationError` for output that
 fails validation.
 
-Related ADRs: 0012 (provider-neutral LLM call contract).
+Related ADRs: 0012 (provider-neutral LLM call contract, amended for structured
+outputs).
 """
 
 from pydantic import ValidationError
