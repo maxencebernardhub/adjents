@@ -1568,8 +1568,27 @@ Branch `feat/structured-outputs`, created from `main` (`c000e25`, PR #8 merged o
 - `agents/models.py` 265 → 276 lines, `test_models_agents.py` 521 → 553; 614 tests;
   lint, typecheck green.
 
-**Stopped at:** step 4b block 3 done. Next: block 4 (ADR 0012 amendment, then
-ARCHITECTURE §2 and §3, module docstring "Related ADRs" line).
+### Block 4 — docs (`38250ae`, `b715312`, `5bd56dc`)
+
+- `38250ae` (`docs(adr)`): ADR 0012 amendment (2026-11-30), placed as in ADR 0007.
+  Text validated in 4b.1, each sentence re-read against the committed code; three
+  additions approved by the user, all checked: the output type's docstring and field
+  descriptions reach the model; the error is raised without chaining the Pydantic
+  error and names the error types; the schema is accepted next to adaptive thinking
+  and a reply can carry a thinking block (block 2b probes). Probe: an `Any` field
+  raises `ValueError` in `transform_schema` like `JsonValue`.
+- `b715312` (`docs(architecture)`): §2 — both methods always stream; the LLM call
+  contract covers `complete_structured()`, `LLMOutputValidationError` and the two
+  roles. §3 — `AgentSpec` sketch shows `VisualCharacter`; the enum in the JSON Schema
+  is explained.
+- `5bd56dc` (`docs(llm)`): "Related ADRs" of `anthropic_client.py`, `errors.py`,
+  `types.py` name the amendment; `types.py` names `complete_structured()` as a user of
+  `Effort`.
+- Each commit checked alone (other files stashed): lint, typecheck, 614 tests,
+  markdownlint green.
+
+**Stopped at:** step 4b block 4 done. Next: block 5 (inline code review of the step 4b
+diff, report in `docs/reviews/`, then fixes).
 
 ---
 
@@ -1853,20 +1872,21 @@ Branch: `feat/structured-outputs` — before steps 6, 7, 8, which adopt it
 
 - [x] 4b.1 (✅ 2026-11-30, see Last session) Design a provider-neutral method
   (Pydantic model in → validated instance out); check in their docs only that OpenAI
-  and Gemini offer an equivalent; check compatibility with adaptive thinking and the JSON Schema features supported —
-  including the `Field` constraints added to `AgentSpec` in step 4.7 (`ge` / `le`,
-  `pattern`): which keywords the provider accepts, and what the SDK does with
-  unsupported ones (checked in its sources). Anthropic checked in step 4.7 (block 7):
-  `anthropic` 2.1.0 drops `pattern`, `minimum`, `maximum` from the strict schema and
-  appends them to the field description (`lib/_parse/_transform.py`), so Pydantic
-  stays the validator; OpenAI and Gemini not checked (checked in 4b.1, docs only)
-- [ ] 4b.2 **Amend** ADR 0012 (the neutral contract gains a method); the same
-  amendment corrects §4 "their retry loops only catch `JSONDecodeError`" — org
-  generation also retries on schema / structure errors, LLM errors are still never
-  retried (step 4.5, F56); and §1 states that `complete()` raises `ValueError` for a
-  message role other than `user` / `assistant`, before any request (step 4.7, block
-  10)
-- [ ] 4b.3 TDD: Anthropic implementation (`output_config.format` /
+  and Gemini offer an equivalent; check compatibility with adaptive thinking and the
+  JSON Schema features supported — including the `Field` constraints added to
+  `AgentSpec` in step 4.7 (`ge` / `le`, `pattern`): which keywords the provider
+  accepts, and what the SDK does with unsupported ones (checked in its sources).
+  Anthropic checked in step 4.7 (block 7): `anthropic` 2.1.0 drops `pattern`,
+  `minimum`, `maximum` from the strict schema and appends them to the field
+  description (`lib/_parse/_transform.py`), so Pydantic stays the validator; OpenAI
+  and Gemini not checked (checked in 4b.1, docs only)
+- [x] 4b.2 (✅ block 4, `38250ae`) **Amend** ADR 0012 (the neutral contract gains a
+  method); the same amendment corrects §4 "their retry loops only catch
+  `JSONDecodeError`" — org generation also retries on schema / structure errors, LLM
+  errors are still never retried (step 4.5, F56); and §1 states that `complete()`
+  raises `ValueError` for a message role other than `user` / `assistant`, before any
+  request (step 4.7, block 10)
+- [x] 4b.3 TDD: Anthropic implementation (`output_config.format` /
   `messages.parse()`), same `stop_reason` handling and typed errors as `complete()`;
   same typed SDK call (no `dict[str, Any]`) and transport-level tests as `complete()`
   after step 4.7 (F36, F37)
@@ -1878,6 +1898,7 @@ Branch: `feat/structured-outputs` — before steps 6, 7, 8, which adopt it
     enum (decision C)
 - [ ] 4b.4 Docs (ARCHITECTURE §2) + code review, fixes. Callers adopt it in 6.3, 7.3
   and 8.5b
+  - ✅ (block 4, `b715312`, `5bd56dc`) ARCHITECTURE §2 and §3, module docstrings
 
 ### Step 5 — Task entity (per-agent task queue) + routing inputs
 
