@@ -700,11 +700,75 @@ async def test_structured_invalid_output_raises_output_validation_error(
     assert [(e["loc"], e["type"]) for e in err.errors] == [
         (("level",), "greater_than_equal")
     ]
+    # The Pydantic error's text quotes the output: neither chained nor kept as the
+    # context, so no tool walking the exception chain can reach it.
     assert err.__cause__ is None
-    assert err.__suppress_context__
+    assert err.__context__ is None
     for text in (str(err), repr(err)):
         assert "Acme secret plan" not in text
         assert "-1" not in text
+
+
+async def test_structured_invalid_output_logs_warning_without_value(
+    transport: _Transport, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Like refusals and truncations: one WARNING naming the model, the output type
+    and the failing locations, never a value."""
+    _replies(transport, '{"name": "Acme secret plan", "level": -1}')
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    with caplog.at_level(logging.WARNING, logger="adjents.llm.anthropic_client"):
+        with pytest.raises(LLMOutputValidationError):
+            await client.complete_structured(
+                _MESSAGES, output_type=_Contact, effort="medium"
+            )
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    logged = warnings[0].getMessage()
+    for field in (
+        f"model={_MODEL}",
+        "_Contact",
+        "1 error",
+        "level: greater_than_equal",
+    ):
+        assert field in logged
+    assert "Acme secret plan" not in caplog.text
+    assert "-1" not in caplog.text
+
+
+async def test_structured_reply_after_a_thinking_block_is_validated(
+    transport: _Transport,
+) -> None:
+    """The shape seen on the real API: a thinking block, then the JSON text block.
+    Only the text is validated."""
+    thinking_block: list[dict[str, object]] = [
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "thinking_delta", "thinking": "Ada is level 1."},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "signature_delta", "signature": "sig"},
+        },
+        {"type": "content_block_stop", "index": 0},
+    ]
+    message_start, *text_block = _opening_events('{"name": "Ada", "level": 1}')
+    for event in text_block:
+        event["index"] = 1
+    transport.body = _sse(
+        message_start, *thinking_block, *text_block, *_closing_events("end_turn")
+    )
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    contact = await client.complete_structured(
+        _MESSAGES, output_type=_Contact, effort="medium"
+    )
+    assert contact == _Contact(name="Ada", level=1)
 
 
 async def test_structured_non_json_output_raises_output_validation_error(

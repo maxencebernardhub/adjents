@@ -189,14 +189,16 @@ class AnthropicClient:
         try:
             return output_type.model_validate_json(text)
         except ValidationError as exc:
-            # `from None`: the Pydantic error's text can quote the output, and a
-            # logged traceback would print the chained exception.
-            raise LLMOutputValidationError(
+            error = LLMOutputValidationError(
                 model=self._model,
                 output_type=output_type.__name__,
                 output=text,
                 validation_error=exc,
-            ) from None
+            )
+        # Raised outside the `except` block: the Pydantic error, whose text can
+        # quote the output, is then neither chained nor kept as the context.
+        _log.warning("Invalid LLM output (model=%s): %s", self._model, error)
+        raise error
 
     async def _request(
         self,
