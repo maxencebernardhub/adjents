@@ -1508,8 +1508,21 @@ Branch `feat/structured-outputs`, created from `main` (`c000e25`, PR #8 merged o
 - `errors.py` 81 → 140 lines, `test_llm_errors.py` 42 → 138; 599 tests; lint,
   typecheck green.
 
-**Stopped at:** step 4b block 1 done. Next: block 2a (`refactor(llm)`: streamed request
-shared by both methods), then 2b (`complete_structured()`).
+### Block 2a — shared streamed request (`9adfa03`)
+
+- `AnthropicClient._request(messages, *, output_config, system, max_tokens)`: the
+  streamed call followed by `_extract_text`; `complete()` passes
+  `output_config={"effort": effort}`, `complete_structured()` will add `format`.
+  `output_config` typed `OutputConfigParam`; the unknown-role `ValueError` still comes
+  before any request.
+- No new test: the 36 client tests, green before and after, are the
+  characterization. Mutations caught: no effort in `complete()` (3 effort tests + 2
+  exact-body transport tests), `system` dropped in `_request()` (2 tests), `max_tokens`
+  ignored in `_request()` (1 test).
+- `anthropic_client.py` 188 → 214 lines; 599 tests; lint, typecheck green.
+
+**Stopped at:** step 4b block 2a done. Next: block 2b (`complete_structured()` + 9
+transport tests, then the real API probe).
 
 ---
 
@@ -1811,6 +1824,7 @@ Branch: `feat/structured-outputs` — before steps 6, 7, 8, which adopt it
   same typed SDK call (no `dict[str, Any]`) and transport-level tests as `complete()`
   after step 4.7 (F36, F37)
   - ✅ (block 1, `fdea89a`) `LLMOutputValidationError`
+  - ✅ (block 2a, `9adfa03`) `_request()` shared by the public methods
 - [ ] 4b.4 Docs (ARCHITECTURE §2) + code review, fixes. Callers adopt it in 6.3, 7.3
   and 8.5b
 
