@@ -25,7 +25,13 @@ contract).
 import logging
 
 import anthropic
-from anthropic.types import Message, MessageParam, TextBlock, ThinkingBlock
+from anthropic.types import (
+    Message,
+    MessageParam,
+    OutputConfigParam,
+    TextBlock,
+    ThinkingBlock,
+)
 
 from adjents.llm.errors import LLMRefusalError, LLMResponseError, LLMTruncatedError
 from adjents.llm.types import Effort
@@ -111,12 +117,32 @@ class AnthropicClient:
             LLMResponseError: Any other unusable response (no text, unexpected
                 stop reason).
         """
+        return await self._request(
+            messages,
+            output_config={"effort": effort},
+            system=system,
+            max_tokens=max_tokens,
+        )
+
+    async def _request(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        output_config: OutputConfigParam,
+        system: str | None,
+        max_tokens: int,
+    ) -> str:
+        """Stream one request and return the text of a complete response.
+
+        The single request path of every public method: they differ only in
+        `output_config`, which always carries the effort.
+        """
         async with self._client.messages.stream(
             model=self._model,
             messages=_to_message_params(messages),
             max_tokens=max_tokens,
             thinking={"type": "adaptive", "display": "summarized"},
-            output_config={"effort": effort},
+            output_config=output_config,
             # `omit` leaves the key out of the request body entirely.
             system=system if system is not None else anthropic.omit,
         ) as stream:
