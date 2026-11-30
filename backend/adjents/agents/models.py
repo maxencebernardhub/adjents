@@ -13,8 +13,9 @@ renders them into the agent context message. Persistence goes through
 it is defined ahead of the agent loop.
 
 Valid-data rules live here as field constraints and reference constants
-(`VISUAL_CHARACTERS`, `SCHEDULER_INTERVAL_MIN` / `_MAX`, the `WorkHours` type, also
-used by `generator/models.py`), so every writer shares one definition.
+(`VISUAL_CHARACTERS`, `SCHEDULER_INTERVAL_MIN` / `_MAX`, the `VisualCharacter` type,
+the `WorkHours` type, also used by `generator/models.py`), so every writer shares one
+definition.
 
 As in every domain model, datetimes must carry a timezone (`AwareDatetime`), and
 validation errors name the field and the error type, never the input value
@@ -22,8 +23,8 @@ validation errors name the field and the error type, never the input value
 reach exception messages and logs.
 
 Entry points: `AgentSpec`, `AgentState`, `AgentStatus`, `Skill`,
-`BlockingQuestion`, `WorkHours`, `VISUAL_CHARACTERS`, `SCHEDULER_INTERVAL_MIN`,
-`SCHEDULER_INTERVAL_MAX`.
+`BlockingQuestion`, `VisualCharacter`, `WorkHours`, `VISUAL_CHARACTERS`,
+`SCHEDULER_INTERVAL_MIN`, `SCHEDULER_INTERVAL_MAX`.
 
 Related ADRs: 0002 (domain models vs tables), 0004 (BlockingQuestion), 0006 (agents
 start paused), 0009 (direct reconfiguration), 0010 (agents are data, not code).
@@ -88,6 +89,16 @@ WorkHours = Annotated[
     str,
     StringConstraints(pattern=_WORK_HOURS_PATTERN),
     AfterValidator(_check_distinct_bounds),
+]
+
+# A sprite identifier, one of `VISUAL_CHARACTERS`. The type stays `str`; the set
+# also appears in the JSON Schema as an `enum`, which structured outputs enforce
+# during generation (the Anthropic SDK keeps `enum` in the schema it sends). The
+# validator applies the rule in Python, where `json_schema_extra` checks nothing.
+VisualCharacter = Annotated[
+    str,
+    AfterValidator(_check_visual_character),
+    Field(json_schema_extra={"enum": sorted(VISUAL_CHARACTERS)}),
 ]
 
 
@@ -193,7 +204,7 @@ class AgentSpec(BaseModel):
     ]
     work_hours: WorkHours | None
     is_paused: bool
-    visual_character: Annotated[str, AfterValidator(_check_visual_character)]
+    visual_character: VisualCharacter
     created_at: AwareDatetime
 
 

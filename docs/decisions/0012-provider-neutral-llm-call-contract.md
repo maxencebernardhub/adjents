@@ -154,3 +154,63 @@ in v0.1 step 3; the fallback policy is decided with the router in step 10.
 
 **Related:** ADR 0007 (always stream — amended in step 3), ADR 0008 (team setup
 routing — amended in step 3), ARCHITECTURE §8 (LLM router).
+
+---
+
+## Amendments
+
+### 2026-11-30 — Structured outputs (step 4b)
+
+**1. A second method: `complete_structured()`.** The contract gains
+`complete_structured(messages, *, output_type, effort, system=None, max_tokens=16000)`,
+which returns a validated instance of `output_type`, a Pydantic model class.
+Messages, `effort`, `system`, `max_tokens` and the errors of §4 behave as in
+`complete()`.
+
+- The client sends the model's JSON Schema to the provider's structured-output
+  feature, checks `stop_reason` exactly as `complete()` does, then validates the
+  text with Pydantic. A refused or truncated response raises `LLMRefusalError` /
+  `LLMTruncatedError`, never a validation error, even when its partial text is
+  invalid JSON.
+- Pydantic stays the validator. The Anthropic SDK (`anthropic` 2.1.0,
+  `transform_schema`) removes the keywords the API does not enforce — among them
+  `pattern`, `minimum`, `maximum`, `minLength`, `maxLength`, `const`, `default` —
+  and appends them to the field description; custom validators never reach the
+  schema. Output that matches the schema can still fail validation. The output
+  type's docstring and field descriptions are part of the schema, so they reach the
+  model.
+- `LLMOutputValidationError(Exception)`: the response is complete but does not
+  validate against `output_type`. It is invalid output — the case callers' retry
+  loops cover — not an `LLMResponseError`, and not a `ValueError` (same reason as
+  for `LLMResponseError`). Attributes: `model`, `output_type`, `errors` (Pydantic
+  error details without input values), `output` (the raw text, for a retry that
+  shows the model its previous answer). Its message names the output type, the
+  failing locations and the error types, never a value; it is raised without
+  chaining the Pydantic error, whose text can quote the output. The client logs it
+  at WARNING, like a refusal or a truncation: model, output type and failing
+  locations, never a value.
+- An output type whose schema cannot be sent (e.g. a `JsonValue` or `Any` field)
+  raises `ValueError` before any request.
+- The method makes one call and never retries: whether to retry, with which
+  feedback, stays each caller's policy.
+- Anthropic: `output_config.format` (`json_schema`) next to `effort`, on the same
+  streamed call (ADR 0007). The SDK's `output_format` helper is not used: it
+  validates each text block when the block closes, before the stop reason arrives,
+  so a refusal or truncation would surface as a Pydantic `ValidationError`.
+  `messages.parse()` is not used: it does not stream. Checked against the API
+  (Claude Sonnet 5.5, step 4b): the schema is accepted next to adaptive thinking and
+  effort, and a reply can carry a thinking block before the structured text.
+- OpenAI and Gemini document the same capability (Pydantic model or JSON Schema in,
+  validated output out); their clients implement this method in step 10.
+
+**2. §4 correction — what the retry loops catch.** "their retry loops only catch
+`JSONDecodeError`" is inaccurate: the interview, team setup and reconfiguration
+loops catch `JSONDecodeError`, and org generation also retries on parse errors
+(`KeyError`, `TypeError`, `ValueError`) and on structural errors. The decision
+holds: every loop calls the client outside its `try`, so the errors of §4 are
+never retried or wrapped — retry loops cover invalid output only.
+
+**3. §1 precision — message roles.** `complete()` and `complete_structured()`
+accept only the `user` and `assistant` roles. Any other role, `system` included,
+raises `ValueError` before any request, naming the role and its index, never the
+content; the system prompt goes through `system`.

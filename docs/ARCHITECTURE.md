@@ -99,8 +99,9 @@ libraries for specific sub-problems.
 | SQLite ORM | `sqlmodel` | Pydantic + SQLAlchemy, matches our stack |
 | Async SQLite driver | `aiosqlite` | Non-blocking SQLite access in asyncio coroutines (see ADR 0003) |
 
-**`AnthropicClient` — streaming unconditionally**: `AnthropicClient.complete()`
-always uses `messages.stream()` + `get_final_message()`, regardless of `max_tokens`.
+**`AnthropicClient` — streaming unconditionally**: `AnthropicClient.complete()` and
+`complete_structured()` always use `messages.stream()` + `get_final_message()`,
+regardless of `max_tokens`.
 The Anthropic SDK refuses a non-streaming `messages.create()` whose expected
 duration (`3600 × max_tokens / 128000` seconds) exceeds 10 minutes — i.e. above
 ~21,333 `max_tokens`, for every model (its `MODEL_NONSTREAMING_TOKENS` table only
@@ -110,12 +111,16 @@ on and shares the output budget, so `GeneratorOrgGeneration` uses
 code path. See ADR 0007 (amended 2026-10-22).
 
 **LLM call contract**: callers only see a provider-neutral contract — a required
-`effort` (`low` / `medium` / `high`), a `max_tokens` guardrail, a `str` result, and
-typed errors for unusable responses (`LLMRefusalError`, `LLMTruncatedError`,
-`LLMResponseError` in `llm/errors.py`). `AnthropicClient` checks `stop_reason`
-before reading any text and sends explicit adaptive thinking with summarized
-display. The OpenAI and Gemini clients of step 10 implement the same contract.
-See ADR 0012.
+`effort` (`low` / `medium` / `high`), a `max_tokens` guardrail, the `user` /
+`assistant` roles, and typed errors for unusable responses (`LLMRefusalError`,
+`LLMTruncatedError`, `LLMResponseError` in `llm/errors.py`). `complete()` returns the
+reply text; `complete_structured()` returns it as a validated instance of a Pydantic
+model (structured outputs) and raises `LLMOutputValidationError` when a complete
+reply fails validation — invalid output, which a caller may retry, unlike an
+unusable response. `AnthropicClient` checks `stop_reason` before reading any text,
+so before validating a structured reply, and sends explicit adaptive thinking with
+summarized display. The OpenAI and Gemini clients of step 10 implement the same
+contract. See ADR 0012 (amended 2026-11-30).
 
 The agent loop, message bus, router, and scheduler are written from scratch, as
 small single-responsibility modules (300 lines = review trigger, 500 = hard limit —
@@ -211,7 +216,7 @@ class AgentSpec(BaseModel):
     scheduler_interval_seconds: int  # Autonomous wake-up interval, 300–3600 s
     work_hours: WorkHours | None     # e.g. "09:00-18:00"; None = always active
     is_paused: bool                  # User-controlled pause
-    visual_character: str            # One of VISUAL_CHARACTERS (sprite identifiers)
+    visual_character: VisualCharacter  # str, one of VISUAL_CHARACTERS (sprite ids)
     created_at: AwareDatetime
 ```
 
@@ -225,11 +230,13 @@ is spelled `None`.
 
 `visual_character` must be one of the sprite identifiers of `VISUAL_CHARACTERS`
 (`agents/models.py`; e.g. `"character_suit"`, `"character_creative"`,
-`"character_tech"`...): `AgentSpec` rejects any other value. The same list is written
-in `prompts/generator/org_generation.md` so the LLM picks semantically from available
-sprites. A free string would point to a non-existent sprite file and break the PixiJS
-workspace. The user can change their agents' sprites during the post-generation
-validation conversation (ADR 0006). We deliberately avoided
+`"character_tech"`...): `AgentSpec` rejects any other value. The `VisualCharacter`
+type, still a `str`, also lists them as an `enum` in its JSON Schema, so a structured
+output (ADR 0012, amended) is constrained to them during generation. The same list is
+written in `prompts/generator/org_generation.md` so the LLM picks semantically from
+available sprites. A free string would point to a non-existent sprite file and break
+the PixiJS workspace. The user can change their agents' sprites during the
+post-generation validation conversation (ADR 0006). We deliberately avoided
 `Literal["N0", "N1", "N2"]` because the VISION specifies no hard cap on hierarchy
 depth — a complex business may have N-3 or deeper agents.
 

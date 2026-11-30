@@ -4,6 +4,7 @@ BlockingQuestion."""
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+import anthropic
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -14,6 +15,7 @@ from adjents.agents.models import (
     AgentStatus,
     BlockingQuestion,
     Skill,
+    VisualCharacter,
     WorkHours,
 )
 from adjents.generator.org_generation import VALID_VISUAL_CHARACTERS
@@ -217,6 +219,36 @@ def test_agent_spec_rejects_unknown_visual_character(character: str) -> None:
     with pytest.raises(ValidationError) as exc_info:
         _validate_spec(visual_character=character)
     assert _error_fields(exc_info) == {"visual_character"}
+
+
+# --- VisualCharacter ---
+
+_visual_character: TypeAdapter[str] = TypeAdapter(VisualCharacter)
+
+
+def test_visual_character_validates_on_its_own() -> None:
+    """The alias carries the rule, for output models that reuse it (step 7)."""
+    assert _visual_character.validate_python("character_tech") == "character_tech"
+    with pytest.raises(ValidationError):
+        _visual_character.validate_python("accountant_f")
+
+
+def test_agent_spec_schema_lists_the_visual_characters() -> None:
+    """The type stays `str`; the reference set appears as an `enum`."""
+    schema = AgentSpec.model_json_schema()["properties"]["visual_character"]
+    assert schema == {
+        "type": "string",
+        "enum": sorted(VISUAL_CHARACTERS),
+        "title": "Visual Character",
+    }
+
+
+def test_visual_character_enum_survives_the_structured_output_transform() -> None:
+    """Why the enum is exposed: the Anthropic SDK keeps `enum` in the schema it sends
+    for structured outputs (while it moves `pattern` or `minimum` into the
+    description), so generation itself is constrained to the reference set."""
+    schema = anthropic.transform_schema(AgentSpec)
+    assert schema["properties"]["visual_character"]["enum"] == sorted(VISUAL_CHARACTERS)
 
 
 def test_agent_spec_accepts_overnight_work_hours() -> None:

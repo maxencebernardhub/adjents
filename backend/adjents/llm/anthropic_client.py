@@ -1,8 +1,10 @@
 """Async Anthropic client implementing the provider-neutral LLM call contract.
 
 Every LLM call of the Generator interview, org generation, team setup and
-reconfiguration goes through `AnthropicClient.complete()`. Clients are obtained from
-`LLMRouter`, which owns the choice of model (architecture rule 4).
+reconfiguration goes through `AnthropicClient.complete()`, which returns the reply
+text. `complete_structured()` returns the reply as a validated instance of a Pydantic
+model instead (structured outputs). Clients are obtained from `LLMRouter`, which owns
+the choice of model (architecture rule 4).
 
 Request side: `complete()` always streams (`messages.stream()`). A non-streaming
 `messages.create()` is refused by the SDK when its expected duration
@@ -16,18 +18,32 @@ called with typed arguments — the neutral messages are converted to `MessagePa
 Response side: `stop_reason` is checked before any text is read, because the SDK's
 `get_final_text()` ignores it and would return truncated or partially refused
 output as if complete. Only `text` blocks are returned; thinking summaries go to
-the opt-in `adjents.llm.thinking` DEBUG logger.
+the opt-in `adjents.llm.thinking` DEBUG logger. A structured reply is validated
+only after that check, so a refused or truncated reply never surfaces as invalid
+output.
 
 Related ADRs: 0007 (always stream, amended), 0012 (provider-neutral LLM call
-contract).
+contract, amended for structured outputs).
 """
 
 import logging
 
 import anthropic
-from anthropic.types import Message, MessageParam, TextBlock, ThinkingBlock
+from anthropic.types import (
+    Message,
+    MessageParam,
+    OutputConfigParam,
+    TextBlock,
+    ThinkingBlock,
+)
+from pydantic import BaseModel, ValidationError
 
-from adjents.llm.errors import LLMRefusalError, LLMResponseError, LLMTruncatedError
+from adjents.llm.errors import (
+    LLMOutputValidationError,
+    LLMRefusalError,
+    LLMResponseError,
+    LLMTruncatedError,
+)
 from adjents.llm.types import Effort
 
 _log = logging.getLogger(__name__)
@@ -111,12 +127,98 @@ class AnthropicClient:
             LLMResponseError: Any other unusable response (no text, unexpected
                 stop reason).
         """
+        return await self._request(
+            messages,
+            output_config={"effort": effort},
+            system=system,
+            max_tokens=max_tokens,
+        )
+
+    async def complete_structured[T: BaseModel](
+        self,
+        messages: list[dict[str, str]],
+        *,
+        output_type: type[T],
+        effort: Effort,
+        system: str | None = None,
+        max_tokens: int = 16000,
+    ) -> T:
+        """Send a conversation and return the reply as a validated `output_type`.
+
+        The reply is constrained to the JSON Schema of `output_type` (structured
+        outputs), then validated by Pydantic once the stop reason is checked. The
+        SDK moves the keywords the API does not enforce (`pattern`, `minimum`,
+        `maximum`...) into the field descriptions, and custom validators never
+        reach the schema: a reply that matches the schema can still fail
+        validation. One call, no retry: retrying is the caller's policy.
+
+        Args:
+            messages: Conversation turns, as for `complete()`.
+            output_type: Pydantic model the reply must validate against. Its
+                docstring and field descriptions reach the LLM through the schema.
+            effort: Reasoning effort, as for `complete()`.
+            system: Optional system prompt.
+            max_tokens: Output cap, thinking included, as for `complete()`.
+
+        Returns:
+            The reply, validated as an instance of `output_type`.
+
+        Raises:
+            ValueError: A message role other than `user` or `assistant`, or an
+                output type whose JSON Schema cannot be sent (e.g. a `JsonValue`
+                or `Any` field); raised before any request is sent.
+            LLMRefusalError: The model or a safety classifier declined.
+            LLMTruncatedError: Output hit `max_tokens` or the context window.
+            LLMResponseError: Any other unusable response.
+            LLMOutputValidationError: The complete reply does not validate
+                against `output_type`.
+        """
+        # Not the SDK's `output_format` helper: it validates each text block as soon
+        # as the block closes, before the stop reason arrives, so a refused or
+        # truncated reply would surface as a validation error.
+        schema = anthropic.transform_schema(output_type)
+        text = await self._request(
+            messages,
+            output_config={
+                "effort": effort,
+                "format": {"type": "json_schema", "schema": schema},
+            },
+            system=system,
+            max_tokens=max_tokens,
+        )
+        try:
+            return output_type.model_validate_json(text)
+        except ValidationError as exc:
+            error = LLMOutputValidationError(
+                model=self._model,
+                output_type=output_type.__name__,
+                output=text,
+                validation_error=exc,
+            )
+        # Raised outside the `except` block: the Pydantic error, whose text can
+        # quote the output, is then neither chained nor kept as the context.
+        _log.warning("Invalid LLM output (model=%s): %s", self._model, error)
+        raise error
+
+    async def _request(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        output_config: OutputConfigParam,
+        system: str | None,
+        max_tokens: int,
+    ) -> str:
+        """Stream one request and return the text of a complete response.
+
+        The single request path of every public method: they differ only in
+        `output_config`, which always carries the effort.
+        """
         async with self._client.messages.stream(
             model=self._model,
             messages=_to_message_params(messages),
             max_tokens=max_tokens,
             thinking={"type": "adaptive", "display": "summarized"},
-            output_config={"effort": effort},
+            output_config=output_config,
             # `omit` leaves the key out of the request body entirely.
             system=system if system is not None else anthropic.omit,
         ) as stream:

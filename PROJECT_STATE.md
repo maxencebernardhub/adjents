@@ -1,6 +1,6 @@
 # Project State
 
-> Updated: 2026-11-12 | Branch: refactor/walkthrough-foundations | Milestone: v0.1 — MVP
+> Updated: 2026-11-30 | Branch: feat/structured-outputs | Milestone: v0.1 — MVP
 
 ---
 
@@ -1441,6 +1441,181 @@ check in block 6).
 
 ---
 
+## Last session — 2026-11-30 (step 4b — structured outputs)
+
+Branch `feat/structured-outputs`, created from `main` (`c000e25`, PR #8 merged on
+2026-11-12). Workflow: the 4b.1–4b.4 split with a plan in blocks, as in 4.7 (no
+`/feature` spec).
+
+### Design (4b.1, validated 2026-11-30)
+
+- Checked in the `anthropic` 2.1.0 sources and by probes (real SDK over
+  `httpx2.MockTransport`, `ANTHROPIC_BASE_URL` / `ANTHROPIC_CUSTOM_HEADERS` removed):
+  - `messages.stream(output_format=Model)` validates each text block on
+    `content_block_stop`, before the `message_delta` carrying the stop reason
+    (`lib/streaming/_messages.py`): a refusal or a `max_tokens` truncation with
+    partial JSON in a closed block surfaces as a Pydantic `ValidationError`
+    (`json_invalid`) — a `ValueError` subclass. With `output_config.format` sent
+    directly, the SDK parses nothing and the stop reason stays readable in every case.
+  - `messages.parse()` does not stream (non-streaming timeout check): excluded by ADR
+    0007.
+  - `anthropic.transform_schema` (public export) moves `pattern`, `minimum` /
+    `maximum`, `minLength` / `maxLength`, `maxItems`, `minItems` above 1, `const` and
+    `default` into the field description; keeps `enum`, `anyOf`, `$defs` / `$ref`,
+    `required`, `title`, `format: date-time`; drops a `description` next to a `$ref`;
+    raises `ValueError` on an empty schema (`JsonValue`, `Any`); turns a
+    `dict[str, str]` field into an object without properties (only `{}` fits). The
+    model docstring and field descriptions reach the LLM through the schema.
+  - `visual_character` with `Field(json_schema_extra={"enum": ...})`: the enum
+    survives the transform, the `AfterValidator` still applies.
+  - Adaptive thinking + structured outputs + streaming: documented as compatible
+    (`claude-api` skill), not checked against the live API (probe at the end of 2b).
+  - OpenAI (Context7, docs only): `responses.parse` / `stream(text_format=Model)` →
+    `output_parsed`; strict mode accepts `pattern`, `format`, `minimum` / `maximum`,
+    `enum`, and requires `additionalProperties: false` and every field in `required`.
+    Gemini (Context7, docs only): `response_schema=Model` → `response.parsed`;
+    documents `enum`, `minimum` / `maximum`, `minItems` / `maxItems`,
+    `additionalProperties`; `pattern` not found in what was read.
+- Decided with the user (pros / cons per question, every recommendation accepted):
+  `complete_structured(messages, *, output_type, effort, system=None,
+  max_tokens=16000) -> T` (PEP 695 generic bound to `BaseModel`); one call, no retry;
+  `output_config.format` from `transform_schema`, stop reason checked before the
+  Pydantic validation; `LLMOutputValidationError(Exception)`, outside the
+  `LLMResponseError` family; `visual_character` exposed through a `VisualCharacter`
+  alias carrying the enum (decision C); ADR 0012 amendment text validated as drafted;
+  "LLM clients" Milestone row unchanged; no dependency added; real API probe at the
+  end of block 2b; inline code review, report in `docs/reviews/`.
+- Plan: 1 error class · 2a `refactor(llm)` (streamed request shared by both methods)
+  · 2b `complete_structured()` + 9 transport tests · 3 `VisualCharacter` · 4 ADR 0012
+  amendment + ARCHITECTURE §2 · 5 code review, fixes. One `docs(state)` per block.
+- Routed (step notes added below): extraction output model distinct from
+  `BusinessContext`, schema text reaching the LLM, required fields without defaults
+  (6.3, 7.3, 8.5b); `$ref` descriptions dropped (7.3); `dict` fields (8.5b); JSON
+  Schema keywords per provider (10.2).
+
+### Block 1 — `LLMOutputValidationError` (`fdea89a`)
+
+- Built from the Pydantic `ValidationError` instead of a list of error details:
+  `pydantic` does not re-export `ErrorDetails` and `pydantic_core` is not declared.
+  The class calls `errors(include_input=False, include_url=False,
+  include_context=False)` itself, so no caller can leak an input value. Attributes
+  `model`, `output_type` (name), `output`, `errors`; the message gives the type, the
+  error count and `loc: type` per error (`(root)` for unparsable JSON), never a value.
+- Red: collection `ImportError`; a stubbed copy showed 4 failures and 2 new tests
+  green at once (characterization: base class, no value in message or repr).
+  Mutations caught: `ValueError` base, `LLMResponseError` base, output appended to the
+  message. Checked: the class cannot be pickled either (Technical debt entry updated).
+- `errors.py` 81 → 140 lines, `test_llm_errors.py` 42 → 138; 599 tests; lint,
+  typecheck green.
+
+### Block 2a — shared streamed request (`9adfa03`)
+
+- `AnthropicClient._request(messages, *, output_config, system, max_tokens)`: the
+  streamed call followed by `_extract_text`; `complete()` passes
+  `output_config={"effort": effort}`, `complete_structured()` will add `format`.
+  `output_config` typed `OutputConfigParam`; the unknown-role `ValueError` still comes
+  before any request.
+- No new test: the 36 client tests, green before and after, are the
+  characterization. Mutations caught: no effort in `complete()` (3 effort tests + 2
+  exact-body transport tests), `system` dropped in `_request()` (2 tests), `max_tokens`
+  ignored in `_request()` (1 test).
+- `anthropic_client.py` 188 → 214 lines; 599 tests; lint, typecheck green.
+
+### Block 2b — `complete_structured()` (`bbe5e46`)
+
+- `complete_structured[T: BaseModel](messages, *, output_type, effort, system=None,
+  max_tokens=16000) -> T`: `anthropic.transform_schema(output_type)` in
+  `output_config.format` next to the effort, through `_request()`; Pydantic
+  `model_validate_json` after the stop reason check; `LLMOutputValidationError`
+  raised `from None` (the chained `ValidationError` text can quote the output and a
+  logged traceback would print it); `model` attribute from the client's model.
+- Red: the 9 transport tests (12 cases) failed on the missing method, none green at
+  once. Expected schema written out literally (what is actually sent). Mutations
+  caught: SDK `output_format` helper (refusal, truncation, invalid and non-JSON
+  output, no-retry: 5 tests), `from exc` (1), raw Pydantic schema without
+  `transform_schema` (3).
+- Real API probes through `LLMRouter` → `complete_structured()` (Sonnet 5.5; key
+  loaded by `load_dotenv` in the probe process, `ANTHROPIC_BASE_URL` /
+  `ANTHROPIC_CUSTOM_HEADERS` removed; about $0.005 in all, approved by the user):
+  - the SDK-transformed schema is accepted next to adaptive thinking and effort on a
+    streamed call; every structured reply came as a single `text` block and validated;
+  - effort `low` and `high` on easy questions: no thinking block (adaptive thinking
+    chose not to think);
+  - control, same prompt at effort `high` (count of integers in [1, 1000] divisible by
+    3 or 5, not by 7): `complete()` → `['text']`, reasoning written in the visible
+    text, 50 input / 215 output tokens; `complete_structured()` →
+    `['thinking', 'text']`, 258 input / 124 output tokens; both correct (401). A
+    structured output coexists with a thinking block; the schema added about 208 input
+    tokens for a one-field model (measured on one call → step 10 traces).
+- `anthropic_client.py` 214 → 288 lines (single responsibility; close to the 300-line
+  trigger, to look at in the block 5 review), `test_llm_anthropic.py` 562 → 759; 611
+  tests; lint, typecheck green. Module docstring "Related ADRs" line updated in block 4
+  with the amendment.
+
+### Block 3 — `VisualCharacter` (`a0bf0b3`)
+
+- `agents/models.py`: `VisualCharacter = Annotated[str,
+  AfterValidator(_check_visual_character), Field(json_schema_extra={"enum":
+  sorted(VISUAL_CHARACTERS)})]`, used by `AgentSpec.visual_character` (type stays
+  `str`, decision C); module docstring lists it among the rules and entry points.
+- Red: collection `ImportError`; a stubbed copy (`VisualCharacter = str`) showed the 3
+  new tests failing (alias validates on its own, exact `AgentSpec` schema, enum kept
+  by `anthropic.transform_schema`) and the 13 existing `visual_character` cases green
+  (characterization of the annotation change). Mutations caught: alias without its
+  validator (5 tests), without the enum (2).
+- Seen for block 4: ARCHITECTURE §3 still sketches `visual_character: str` and does
+  not mention the enum → updated with §2 in the `docs(architecture)` commit.
+- `agents/models.py` 265 → 276 lines, `test_models_agents.py` 521 → 553; 614 tests;
+  lint, typecheck green.
+
+### Block 4 — docs (`38250ae`, `b715312`, `5bd56dc`)
+
+- `38250ae` (`docs(adr)`): ADR 0012 amendment (2026-11-30), placed as in ADR 0007.
+  Text validated in 4b.1, each sentence re-read against the committed code; three
+  additions approved by the user, all checked: the output type's docstring and field
+  descriptions reach the model; the error is raised without chaining the Pydantic
+  error and names the error types; the schema is accepted next to adaptive thinking
+  and a reply can carry a thinking block (block 2b probes). Probe: an `Any` field
+  raises `ValueError` in `transform_schema` like `JsonValue`.
+- `b715312` (`docs(architecture)`): §2 — both methods always stream; the LLM call
+  contract covers `complete_structured()`, `LLMOutputValidationError` and the two
+  roles. §3 — `AgentSpec` sketch shows `VisualCharacter`; the enum in the JSON Schema
+  is explained.
+- `5bd56dc` (`docs(llm)`): "Related ADRs" of `anthropic_client.py`, `errors.py`,
+  `types.py` name the amendment; `types.py` names `complete_structured()` as a user of
+  `Effort`.
+- Each commit checked alone (other files stashed): lint, typecheck, 614 tests,
+  markdownlint green.
+
+### Block 5 — code review and fixes (`3d59ef9`, `7f5980f`, `c6fcc48`)
+
+- Inline review of `c000e25..HEAD` (code and docs, each source file read in full),
+  report `docs/reviews/2026-11-30-structured-outputs-code-review.md`: 6 findings, all
+  🟢, each confirmed in the code or by a probe. Checked without finding: a mistaken
+  `exc.errors()` call is rejected by mypy (probe); `transform_schema` does not mutate
+  the Pydantic schema; error locations cannot carry dictionary keys.
+- Decided with the user (pros / cons per finding, every recommendation accepted):
+  F73 (invalid output not logged) and F74 (suppressed `ValidationError` still reachable
+  through `__context__`, probe: its text held the input) fixed, F76 (no transport test
+  with a thinking block before the structured text) fixed; F75 (`model` from the
+  client, not the response) → 10.1; F77 (`anthropic_client.py` size) → 10.2; F78 (SDK's
+  generic `ValueError` for an unsendable type) accepted.
+- `3d59ef9` (`fix(llm)`): the error is built in the `except` block, logged at WARNING
+  (`Invalid LLM output (model=...): <error message>`, never a value), raised after the
+  block. Red: the `__context__` assertion (its failure message itself showed
+  `input_value=-1`) and the WARNING test; the thinking-block test green at once
+  (characterization). Mutations caught: thinking text joined with the reply (2 tests),
+  output in the log line (1), raise back inside the `except` (2).
+- `7f5980f` (`docs(adr)`): the ADR 0012 amendment states the WARNING (ADR §4 lists
+  what is logged). `c6fcc48` (`docs(reviews)`): the report with its routing table.
+- `anthropic_client.py` 288 → 290 lines, `test_llm_anthropic.py` 759 → 823; 616
+  tests; lint, typecheck, markdownlint green.
+
+**Stopped at:** step 4b complete (blocks 1–5). Next: push the branch and open the PR
+(`/pr`) on the user's request, then merge; next step: 5 (Task entity).
+
+---
+
 ## Next steps
 
 Each step follows the same cycle unless stated otherwise: create the branch from an
@@ -1719,27 +1894,37 @@ Walkthrough notes and findings: `docs/walkthroughs/step-4-foundations.md`.
 
 Branch: `feat/structured-outputs` — before steps 6, 7, 8, which adopt it
 
-- [ ] 4b.1 Design a provider-neutral method (Pydantic model in → validated instance
-  out); check in their docs only that OpenAI and Gemini offer an equivalent; check
-  compatibility with adaptive thinking and the JSON Schema features supported —
-  including the `Field` constraints added to `AgentSpec` in step 4.7 (`ge` / `le`,
-  `pattern`): which keywords the provider accepts, and what the SDK does with
-  unsupported ones (checked in its sources). Anthropic checked in step 4.7 (block 7):
-  `anthropic` 2.1.0 drops `pattern`, `minimum`, `maximum` from the strict schema and
-  appends them to the field description (`lib/_parse/_transform.py`), so Pydantic
-  stays the validator; OpenAI and Gemini not checked
-- [ ] 4b.2 **Amend** ADR 0012 (the neutral contract gains a method); the same
-  amendment corrects §4 "their retry loops only catch `JSONDecodeError`" — org
-  generation also retries on schema / structure errors, LLM errors are still never
-  retried (step 4.5, F56); and §1 states that `complete()` raises `ValueError` for a
-  message role other than `user` / `assistant`, before any request (step 4.7, block
-  10)
-- [ ] 4b.3 TDD: Anthropic implementation (`output_config.format` /
+- [x] 4b.1 (✅ 2026-11-30, see Last session) Design a provider-neutral method
+  (Pydantic model in → validated instance out); check in their docs only that OpenAI
+  and Gemini offer an equivalent; check compatibility with adaptive thinking and the
+  JSON Schema features supported — including the `Field` constraints added to
+  `AgentSpec` in step 4.7 (`ge` / `le`, `pattern`): which keywords the provider
+  accepts, and what the SDK does with unsupported ones (checked in its sources).
+  Anthropic checked in step 4.7 (block 7): `anthropic` 2.1.0 drops `pattern`,
+  `minimum`, `maximum` from the strict schema and appends them to the field
+  description (`lib/_parse/_transform.py`), so Pydantic stays the validator; OpenAI
+  and Gemini not checked (checked in 4b.1, docs only)
+- [x] 4b.2 (✅ block 4, `38250ae`) **Amend** ADR 0012 (the neutral contract gains a
+  method); the same amendment corrects §4 "their retry loops only catch
+  `JSONDecodeError`" — org generation also retries on schema / structure errors, LLM
+  errors are still never retried (step 4.5, F56); and §1 states that `complete()`
+  raises `ValueError` for a message role other than `user` / `assistant`, before any
+  request (step 4.7, block 10)
+- [x] 4b.3 TDD: Anthropic implementation (`output_config.format` /
   `messages.parse()`), same `stop_reason` handling and typed errors as `complete()`;
   same typed SDK call (no `dict[str, Any]`) and transport-level tests as `complete()`
   after step 4.7 (F36, F37)
-- [ ] 4b.4 Docs (ARCHITECTURE §2) + code review, fixes. Callers adopt it in 6.3, 7.3
+  - ✅ (block 1, `fdea89a`) `LLMOutputValidationError`
+  - ✅ (block 2a, `9adfa03`) `_request()` shared by the public methods
+  - ✅ (block 2b, `bbe5e46`) `complete_structured()`, 9 transport tests, real API
+    probes (thinking + structured output checked)
+  - ✅ (block 3, `a0bf0b3`) `VisualCharacter`: the visual characters as a JSON Schema
+    enum (decision C)
+- [x] 4b.4 Docs (ARCHITECTURE §2) + code review, fixes. Callers adopt it in 6.3, 7.3
   and 8.5b
+  - ✅ (block 4, `b715312`, `5bd56dc`) ARCHITECTURE §2 and §3, module docstrings
+  - ✅ (block 5, `3d59ef9`, `7f5980f`, `c6fcc48`) code review (F73–F78), fixes F73,
+    F74, F76
 
 ### Step 5 — Task entity (per-agent task queue) + routing inputs
 
@@ -1797,7 +1982,15 @@ Branch: `refactor/walkthrough-interview`
   probably moot with structured outputs). Since step 4.7 (block 7), an off-format
   `work_hours` in the extraction JSON (shared `WorkHours` type) raises
   `InterviewError` at the end of the interview — decide: retry, or `null` with a
-  warning
+  warning. From step 4b: the extraction needs an output model distinct from
+  `BusinessContext` (`id`, `conversation_id`, `created_at` are not the LLM's to
+  produce); output models declare every field required, without default (`default`
+  leaves `required` and goes into the description; OpenAI strict mode requires every
+  field); an output model's docstring and `Field` descriptions reach the LLM through
+  the schema — decide how that fits "no prompt strings in Python source" (first
+  adopter: the rule then applies to 7.3 and 8.5b). An unsendable output type fails
+  with the SDK's generic `ValueError` ("Schema must have a 'type'…"), naming neither
+  field nor type — accepted in the step 4b code review (F78), revisit if it hits
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -1826,7 +2019,10 @@ Branch: `refactor/walkthrough-org-generation`
   structured outputs (step 4b); the
   Generator assigns each agent's reasoning tier (step 5.1b) — prompt + validation.
   Decide whether the larger orgs generated by Opus 5.5 are desirable (Sophie: 29
-  agents / 18 N-2 / 88 skills vs 13 / 2 / 36 on Opus 4.7 — see step 3 smoke tests)
+  agents / 18 N-2 / 88 skills vs 13 / 2 / 36 on Opus 4.7 — see step 3 smoke tests).
+  From step 4b: the SDK drops a `description` placed next to a `$ref` (a described
+  nested model, e.g. the agents of the org); use the `VisualCharacter` alias; same
+  output-model rules as 6.3
 - [ ] 7.4 Docstrings + comments
 - [ ] 7.5 Spec review (against the 2026-05-22 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -1869,7 +2065,11 @@ Branch: `refactor/walkthrough-team-setup`
   import risk, misleading resumability, `reply()` before `start()` guard)
 - [ ] 8.5 Notes N1–N3: decide together (fix or accept)
 - [ ] 8.5b Adopt structured outputs (step 4b) for the adjustments extraction; team
-  setup / reconfiguration can adjust the agent's reasoning tier (step 5.1b)
+  setup / reconfiguration can adjust the agent's reasoning tier (step 5.1b). From
+  step 4b: the extraction returns `dict[str, Any]` today, but a `dict` field becomes
+  an object without properties (only `{}` fits) and a `JsonValue` / `Any` field
+  raises `ValueError` before the request → explicit fields; same output-model rules
+  as 6.3
 - [ ] 8.5c Prompt audit for Claude 5.5 of `agent/intro.md` and
   `extract_agent_adjustments.md` (written for Sonnet 4.6 — e.g.
   `/claude-api prompt-audit`)
@@ -1920,6 +2120,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
     retried by the SDK, while the same error on the initial response is an
     `OverloadedError` retried twice — classify on `body["error"]["type"]`, not on the
     HTTP status (step 4.3 walkthrough, F38, checked against `anthropic` 2.1.0)
+  - `LLMOutputValidationError.model` is the model requested, not `message.model` like
+    the other errors: equal without fallbacks, decide with the fallback policy (step 4b
+    code review, F75)
   - Fallback policy, two distinct cases: refusal fallback (Anthropic server-side
     `fallbacks`, beta `server-side-fallback-2026-07-01`, `"default"` mode, Claude API
     only, refusals only — vs cross-provider fallback via the router) and availability
@@ -1929,10 +2132,17 @@ Branch: `feat/llm-router` — full `/feature` workflow
     summary) captured at the router; storage and retention; sensitivity rules; reuse
     for evals and for an agent-reasoning UI
   - Prompt caching (measure `usage.cache_read_input_tokens` with the traces)
+  - Input overhead of structured-output schemas (about 208 input tokens for a
+    one-field model, one call in the step 4b probes): measure with the traces
   - `model_hint` in prompt frontmatter: consumed by the router, or removed
 - [ ] 10.2 OpenAI, Google and Ollama clients implementing the ADR 0012 contract;
   introduce the `LLMClient` protocol (callers stop depending on `AnthropicClient`);
-  model choice for each provider
+  model choice for each provider. `complete_structured()` (step 4b) for OpenAI and
+  Gemini: map the JSON Schema keywords each one enforces (OpenAI strict: `pattern`,
+  `minimum` / `maximum` accepted, every field required; Gemini: `pattern` not found
+  in its docs — checked in step 4b, docs only). `anthropic_client.py` is at 290
+  lines (300 = review trigger): decide its split with the SDK error mapping and the
+  protocol (step 4b code review, F77)
 - [ ] 10.3 Local models: update Ollama; research recent models suited to 24 GB RAM;
   mini benchmark on Adjents tasks (JSON validity, instruction following, tokens/s);
   choose the embedding model for Chroma; remove unused local models
@@ -2049,9 +2259,10 @@ Branch: `feat/llm-router` — full `/feature` workflow
   the app calls `load_all()` once at startup (lifespan), so runtime `get()` only hits
   the cache; no async conversion → **FastAPI app** feature (step 4.5 spec review,
   F50)
-- `LLMResponseError`, `LLMRefusalError`, `LLMTruncatedError` cannot be pickled or
-  deep-copied (keyword-only constructors; `BaseException.__reduce__` rebuilds from
-  `args` → `TypeError`, checked): a process boundary would turn a refusal into
+- `LLMResponseError`, `LLMRefusalError`, `LLMTruncatedError` and
+  `LLMOutputValidationError` (step 4b) cannot be pickled or deep-copied (keyword-only
+  constructors; `BaseException.__reduce__` rebuilds from `args` → `TypeError`,
+  checked): a process boundary would turn a refusal into
   another error. No such boundary today → add `__reduce__` + a pickle roundtrip test
   per class at the first one (e.g. eval runs, **step 10**) (step 4.6 code review,
   F64)
@@ -2173,3 +2384,10 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-11-12 | ARCHITECTURE §3 sketches show types and rules in comments, plus one paragraph of conventions shared by every model; module docstrings are the reference | A document states what is valid and why; exact copies of `Annotated[...]` declarations would drift at each constraint change |
 | 2026-11-12 | ADR 0010 amended: system prompts are fixed texts, an agent's data reaches the LLM in a message | No prompt is rendered; the decision (agents are data) is unchanged |
 | 2026-11-12 | Milestone "Spec Review" and "Code Review" set to ✅ for the models and database rows, with a footnote | 4.7 fixed every finding routed to it; the others have an owner step (6–8, Technical debt) |
+| 2026-11-30 | Step 4b follows the 4b.1–4b.4 split with a plan in blocks (as in 4.7), no `/feature` spec | One method, one error and an ADR amendment: the amended ADR 0012 is the contract, a spec would repeat it |
+| 2026-11-30 | `complete_structured(messages, *, output_type, effort, system=None, max_tokens=16000) -> T`, `T` bound to `BaseModel`; one call, no retry; ADR 0012 amendment text validated as drafted | Reads like `complete()`; whether to retry, and with which feedback, stays each caller's policy — every attempt is a paid call |
+| 2026-11-30 | Anthropic: `output_config.format` built with `anthropic.transform_schema`, stop reason checked before the Pydantic validation; neither the SDK's `output_format` nor `messages.parse()` | `output_format` validates each text block before the stop reason arrives, so refusals and truncations would surface as `ValidationError` (checked); `parse()` does not stream (ADR 0007) |
+| 2026-11-30 | `LLMOutputValidationError(Exception)`, outside the `LLMResponseError` family and not a `ValueError`, built from the `ValidationError` (error details without input values) | Invalid output is what retry loops cover, unusable responses are never retried; the class strips input values itself, whatever the caller's model config. Rejected: `LLMResponseError` subclass, raw `ValidationError` |
+| 2026-11-30 | (C, schema) `visual_character` exposed in the JSON Schema through a `VisualCharacter` alias: `enum` via `json_schema_extra`, `AfterValidator` kept, type stays `str` | The SDK keeps `enum` (checked), so constrained decoding enforces it — the only `AgentSpec` rule the schema can enforce. Rejected: deferring to 7.3, not exposing it |
+| 2026-11-30 | "LLM clients" Milestone row unchanged by 4b; no dependency added; real API probe of `complete_structured()` at the end of block 2b; inline code review (report in `docs/reviews/`) | The row tracks the multi-provider feature (step 10); adaptive thinking + structured outputs is documented, not checked; no subagent in this step |
+| 2026-11-30 | Step 4b code review (inline, F73–F78, all 🟢): F73, F74, F76 fixed in 4b; F75 → 10.1, F77 → 10.2, F78 accepted | An invalid reply is logged like refusals and truncations, never with a value; the suppressed Pydantic error held the input in `__context__` (checked); the model attribute and the file split depend on step 10 work |
