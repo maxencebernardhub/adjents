@@ -1552,8 +1552,24 @@ Branch `feat/structured-outputs`, created from `main` (`c000e25`, PR #8 merged o
   tests; lint, typecheck green. Module docstring "Related ADRs" line updated in block 4
   with the amendment.
 
-**Stopped at:** step 4b block 2b done. Next: block 3 (`VisualCharacter` alias with the
-enum in the JSON Schema).
+### Block 3 — `VisualCharacter` (`a0bf0b3`)
+
+- `agents/models.py`: `VisualCharacter = Annotated[str,
+  AfterValidator(_check_visual_character), Field(json_schema_extra={"enum":
+  sorted(VISUAL_CHARACTERS)})]`, used by `AgentSpec.visual_character` (type stays
+  `str`, decision C); module docstring lists it among the rules and entry points.
+- Red: collection `ImportError`; a stubbed copy (`VisualCharacter = str`) showed the 3
+  new tests failing (alias validates on its own, exact `AgentSpec` schema, enum kept
+  by `anthropic.transform_schema`) and the 13 existing `visual_character` cases green
+  (characterization of the annotation change). Mutations caught: alias without its
+  validator (5 tests), without the enum (2).
+- Seen for block 4: ARCHITECTURE §3 still sketches `visual_character: str` and does
+  not mention the enum → updated with §2 in the `docs(architecture)` commit.
+- `agents/models.py` 265 → 276 lines, `test_models_agents.py` 521 → 553; 614 tests;
+  lint, typecheck green.
+
+**Stopped at:** step 4b block 3 done. Next: block 4 (ADR 0012 amendment, then
+ARCHITECTURE §2 and §3, module docstring "Related ADRs" line).
 
 ---
 
@@ -1858,6 +1874,8 @@ Branch: `feat/structured-outputs` — before steps 6, 7, 8, which adopt it
   - ✅ (block 2a, `9adfa03`) `_request()` shared by the public methods
   - ✅ (block 2b, `bbe5e46`) `complete_structured()`, 9 transport tests, real API
     probes (thinking + structured output checked)
+  - ✅ (block 3, `a0bf0b3`) `VisualCharacter`: the visual characters as a JSON Schema
+    enum (decision C)
 - [ ] 4b.4 Docs (ARCHITECTURE §2) + code review, fixes. Callers adopt it in 6.3, 7.3
   and 8.5b
 
