@@ -1521,8 +1521,39 @@ Branch `feat/structured-outputs`, created from `main` (`c000e25`, PR #8 merged o
   ignored in `_request()` (1 test).
 - `anthropic_client.py` 188 → 214 lines; 599 tests; lint, typecheck green.
 
-**Stopped at:** step 4b block 2a done. Next: block 2b (`complete_structured()` + 9
-transport tests, then the real API probe).
+### Block 2b — `complete_structured()` (`bbe5e46`)
+
+- `complete_structured[T: BaseModel](messages, *, output_type, effort, system=None,
+  max_tokens=16000) -> T`: `anthropic.transform_schema(output_type)` in
+  `output_config.format` next to the effort, through `_request()`; Pydantic
+  `model_validate_json` after the stop reason check; `LLMOutputValidationError`
+  raised `from None` (the chained `ValidationError` text can quote the output and a
+  logged traceback would print it); `model` attribute from the client's model.
+- Red: the 9 transport tests (12 cases) failed on the missing method, none green at
+  once. Expected schema written out literally (what is actually sent). Mutations
+  caught: SDK `output_format` helper (refusal, truncation, invalid and non-JSON
+  output, no-retry: 5 tests), `from exc` (1), raw Pydantic schema without
+  `transform_schema` (3).
+- Real API probes through `LLMRouter` → `complete_structured()` (Sonnet 5.5; key
+  loaded by `load_dotenv` in the probe process, `ANTHROPIC_BASE_URL` /
+  `ANTHROPIC_CUSTOM_HEADERS` removed; about $0.005 in all, approved by the user):
+  - the SDK-transformed schema is accepted next to adaptive thinking and effort on a
+    streamed call; every structured reply came as a single `text` block and validated;
+  - effort `low` and `high` on easy questions: no thinking block (adaptive thinking
+    chose not to think);
+  - control, same prompt at effort `high` (count of integers in [1, 1000] divisible by
+    3 or 5, not by 7): `complete()` → `['text']`, reasoning written in the visible
+    text, 50 input / 215 output tokens; `complete_structured()` →
+    `['thinking', 'text']`, 258 input / 124 output tokens; both correct (401). A
+    structured output coexists with a thinking block; the schema added about 208 input
+    tokens for a one-field model (measured on one call → step 10 traces).
+- `anthropic_client.py` 214 → 288 lines (single responsibility; close to the 300-line
+  trigger, to look at in the block 5 review), `test_llm_anthropic.py` 562 → 759; 611
+  tests; lint, typecheck green. Module docstring "Related ADRs" line updated in block 4
+  with the amendment.
+
+**Stopped at:** step 4b block 2b done. Next: block 3 (`VisualCharacter` alias with the
+enum in the JSON Schema).
 
 ---
 
@@ -1825,6 +1856,8 @@ Branch: `feat/structured-outputs` — before steps 6, 7, 8, which adopt it
   after step 4.7 (F36, F37)
   - ✅ (block 1, `fdea89a`) `LLMOutputValidationError`
   - ✅ (block 2a, `9adfa03`) `_request()` shared by the public methods
+  - ✅ (block 2b, `bbe5e46`) `complete_structured()`, 9 transport tests, real API
+    probes (thinking + structured output checked)
 - [ ] 4b.4 Docs (ARCHITECTURE §2) + code review, fixes. Callers adopt it in 6.3, 7.3
   and 8.5b
 
@@ -2029,6 +2062,8 @@ Branch: `feat/llm-router` — full `/feature` workflow
     summary) captured at the router; storage and retention; sensitivity rules; reuse
     for evals and for an agent-reasoning UI
   - Prompt caching (measure `usage.cache_read_input_tokens` with the traces)
+  - Input overhead of structured-output schemas (about 208 input tokens for a
+    one-field model, one call in the step 4b probes): measure with the traces
   - `model_hint` in prompt frontmatter: consumed by the router, or removed
 - [ ] 10.2 OpenAI, Google and Ollama clients implementing the ADR 0012 contract;
   introduce the `LLMClient` protocol (callers stop depending on `AnthropicClient`);
