@@ -8,7 +8,7 @@ headers actually sent, stream parsing, SDK errors).
 import json
 import logging
 from collections.abc import Generator
-from typing import get_args
+from typing import Annotated, get_args
 from unittest.mock import MagicMock, patch
 
 import anthropic
@@ -23,9 +23,15 @@ from anthropic.types import (
     ThinkingBlock,
     Usage,
 )
+from pydantic import BaseModel, Field, JsonValue
 
 from adjents.llm.anthropic_client import AnthropicClient
-from adjents.llm.errors import LLMRefusalError, LLMResponseError, LLMTruncatedError
+from adjents.llm.errors import (
+    LLMOutputValidationError,
+    LLMRefusalError,
+    LLMResponseError,
+    LLMTruncatedError,
+)
 from adjents.llm.types import Effort
 
 _MESSAGES = [{"role": "user", "content": "Hello."}]
@@ -560,3 +566,194 @@ async def test_transport_mid_stream_error_event_raises_sdk_error_without_retry(
     assert exc_info.value.status_code == 200
     assert exc_info.value.body == error_event
     assert len(transport.requests) == 1
+
+
+# --- Structured output (`complete_structured`), transport level ---
+
+
+# Test output type without `hide_input_in_errors`: the client must not rely on the
+# caller's model configuration to keep values out of its errors. No docstring: it
+# would become the schema's description.
+class _Contact(BaseModel):
+    name: str
+    level: Annotated[int, Field(ge=0)]
+
+
+class _Untransformable(BaseModel):
+    metadata: dict[str, JsonValue]
+
+
+_CONTACT_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "title": "_Contact",
+    "properties": {
+        "name": {"type": "string", "title": "Name"},
+        # The SDK moves what the API does not enforce into the description.
+        "level": {"type": "integer", "title": "Level", "description": "{minimum: 0}"},
+    },
+    "additionalProperties": False,
+    "required": ["name", "level"],
+}
+
+
+def _replies(
+    transport: _Transport,
+    text: str,
+    stop_reason: str = "end_turn",
+    stop_details: dict[str, object] | None = None,
+) -> None:
+    """The mocked API answers `text` in one closed text block, then `stop_reason`."""
+    transport.body = _sse(
+        *_opening_events(text), *_closing_events(stop_reason, stop_details)
+    )
+
+
+@pytest.mark.parametrize("system", [None, "Extract the contact."])
+async def test_structured_transport_sends_schema_next_to_effort(
+    transport: _Transport, system: str | None
+) -> None:
+    """The JSON body actually sent: the request of `complete()`, plus the output
+    type's schema in `output_config.format`."""
+    _replies(transport, '{"name": "Ada", "level": 1}')
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    contact = await client.complete_structured(
+        _MESSAGES, output_type=_Contact, effort="medium", system=system
+    )
+    assert contact == _Contact(name="Ada", level=1)
+    assert len(transport.requests) == 1
+    expected: dict[str, object] = {
+        "model": _MODEL,
+        "messages": _MESSAGES,
+        "max_tokens": 16000,
+        "thinking": {"type": "adaptive", "display": "summarized"},
+        "output_config": {
+            "effort": "medium",
+            "format": {"type": "json_schema", "schema": _CONTACT_SCHEMA},
+        },
+        "stream": True,
+    }
+    if system is not None:
+        expected["system"] = system
+    assert json.loads(transport.requests[0].content) == expected
+
+
+@pytest.mark.parametrize("effort", get_args(Effort))
+async def test_structured_transport_sends_each_effort(
+    transport: _Transport, effort: Effort
+) -> None:
+    _replies(transport, '{"name": "Ada", "level": 1}')
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    await client.complete_structured(_MESSAGES, output_type=_Contact, effort=effort)
+    sent = json.loads(transport.requests[0].content)
+    assert sent["output_config"]["effort"] == effort
+
+
+async def test_structured_refusal_with_partial_json_raises_refusal_error(
+    transport: _Transport,
+) -> None:
+    """The stop reason is checked before validation: a refusal that cut the JSON
+    short is a refusal, not invalid output. The SDK's `output_format` helper would
+    raise a validation error here: it validates when the text block closes."""
+    _replies(
+        transport,
+        '{"name": "Su',
+        "refusal",
+        {"type": "refusal", "category": "cyber", "explanation": "No."},
+    )
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    with pytest.raises(LLMRefusalError) as exc_info:
+        await client.complete_structured(
+            _MESSAGES, output_type=_Contact, effort="medium"
+        )
+    assert exc_info.value.category == "cyber"
+
+
+async def test_structured_truncation_with_partial_json_raises_truncated_error(
+    transport: _Transport,
+) -> None:
+    _replies(transport, '{"name": "Ada", "lev', "max_tokens")
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    with pytest.raises(LLMTruncatedError) as exc_info:
+        await client.complete_structured(
+            _MESSAGES, output_type=_Contact, effort="medium", max_tokens=2048
+        )
+    assert exc_info.value.max_tokens == 2048
+
+
+async def test_structured_invalid_output_raises_output_validation_error(
+    transport: _Transport,
+) -> None:
+    """A complete reply failing a constraint the API does not enforce. The error
+    keeps the output and the failing location; neither its message, its repr nor
+    its exception chain holds a value."""
+    output = '{"name": "Acme secret plan", "level": -1}'
+    _replies(transport, output)
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    with pytest.raises(LLMOutputValidationError) as exc_info:
+        await client.complete_structured(
+            _MESSAGES, output_type=_Contact, effort="medium"
+        )
+    err = exc_info.value
+    assert err.model == _MODEL
+    assert err.output_type == "_Contact"
+    assert err.output == output
+    assert [(e["loc"], e["type"]) for e in err.errors] == [
+        (("level",), "greater_than_equal")
+    ]
+    assert err.__cause__ is None
+    assert err.__suppress_context__
+    for text in (str(err), repr(err)):
+        assert "Acme secret plan" not in text
+        assert "-1" not in text
+
+
+async def test_structured_non_json_output_raises_output_validation_error(
+    transport: _Transport,
+) -> None:
+    _replies(transport, "Sure, here is the contact.")
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    with pytest.raises(LLMOutputValidationError) as exc_info:
+        await client.complete_structured(
+            _MESSAGES, output_type=_Contact, effort="medium"
+        )
+    assert [(e["loc"], e["type"]) for e in exc_info.value.errors] == [
+        ((), "json_invalid")
+    ]
+
+
+async def test_structured_invalid_output_is_not_retried(
+    transport: _Transport,
+) -> None:
+    """One call per invocation: retrying invalid output is the caller's policy."""
+    _replies(transport, '{"name": "Ada", "level": -1}')
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    with pytest.raises(LLMOutputValidationError):
+        await client.complete_structured(
+            _MESSAGES, output_type=_Contact, effort="medium"
+        )
+    assert len(transport.requests) == 1
+
+
+async def test_structured_rejects_unknown_role_before_any_request(
+    transport: _Transport,
+) -> None:
+    messages = [{"role": "system", "content": "private business detail"}]
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    with pytest.raises(ValueError, match="role") as exc_info:
+        await client.complete_structured(
+            messages, output_type=_Contact, effort="medium"
+        )
+    assert "private business detail" not in str(exc_info.value)
+    assert transport.requests == []
+
+
+async def test_structured_rejects_unsupported_output_type_before_any_request(
+    transport: _Transport,
+) -> None:
+    """An empty JSON Schema (`JsonValue`, `Any`) cannot be sent as a strict schema."""
+    client = AnthropicClient(api_key="test-key", model=_MODEL)
+    with pytest.raises(ValueError):
+        await client.complete_structured(
+            _MESSAGES, output_type=_Untransformable, effort="medium"
+        )
+    assert transport.requests == []
