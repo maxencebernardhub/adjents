@@ -186,7 +186,9 @@ Messages, `effort`, `system`, `max_tokens` and the errors of §4 behave as in
   error details without input values), `output` (the raw text, for a retry that
   shows the model its previous answer). Its message names the output type, the
   failing locations and the error types, never a value; it is raised without
-  chaining the Pydantic error, whose text can quote the output.
+  chaining the Pydantic error, whose text can quote the output. The client logs it
+  at WARNING, like a refusal or a truncation: model, output type and failing
+  locations, never a value.
 - An output type whose schema cannot be sent (e.g. a `JsonValue` or `Any` field)
   raises `ValueError` before any request.
 - The method makes one call and never retries: whether to retry, with which
