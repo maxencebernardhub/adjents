@@ -1,6 +1,6 @@
 # Project State
 
-> Updated: 2026-11-30 | Branch: feat/structured-outputs | Milestone: v0.1 — MVP
+> Updated: 2026-12-01 | Branch: feat/task-entity | Milestone: v0.1 — MVP
 
 ---
 
@@ -1436,8 +1436,8 @@ check in block 6).
   not in the reports. Decisions log: 28 rows (plan with I, A–H, blocks 1–11).
 - 593 tests; lint, typecheck, markdownlint green.
 
-**Stopped at:** step 4.7 done (11 blocks). Next: push the branch and open the PR
-(`/pr`) on the user's request, then merge; next step: 4b (structured outputs).
+**Stopped at:** step 4.7 done (11 blocks) — PR #8 merged on 2026-11-12 (merge commit
+`c000e25`, signed by GitHub), branch deleted, CI green on main. Next: step 4b.
 
 ---
 
@@ -1611,8 +1611,8 @@ Branch `feat/structured-outputs`, created from `main` (`c000e25`, PR #8 merged o
 - `anthropic_client.py` 288 → 290 lines, `test_llm_anthropic.py` 759 → 823; 616
   tests; lint, typecheck, markdownlint green.
 
-**Stopped at:** step 4b complete (blocks 1–5). Next: push the branch and open the PR
-(`/pr`) on the user's request, then merge; next step: 5 (Task entity).
+**Stopped at:** step 4b complete (blocks 1–5) — PR #9 merged on 2026-11-30 (merge commit
+`292db86`, signed by GitHub), branch deleted, CI green on main. Next: step 5 (Task entity).
 
 ---
 
