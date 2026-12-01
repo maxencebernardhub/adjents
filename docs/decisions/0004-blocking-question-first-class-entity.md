@@ -107,3 +107,25 @@ because the schema is already fully determined by the WebSocket protocol.
 `MessageDispatcher`. Rejected: does not survive server restarts, cannot handle
 concurrent questions from multiple agents, and breaks the "SQLite is source of truth"
 principle established in ARCHITECTURE.md §11.
+
+---
+
+## Amendment — 2026-12-01 (link to the task)
+
+`BlockingQuestion` gains `task_id: str | None`, the task the question blocks
+(ADR 0011, §5). The link points from the question to the task, like every link
+to a task.
+
+- A task waiting on an unanswered question is `BLOCKED`. The question blocks that
+  task, not the agent: the agent moves on to its other eligible tasks (ADR 0011,
+  §2), in line with VISION §3.3, where the agent "pauses the affected task until
+  the user responds".
+- Once answered, the task goes back to `IN_PROGRESS`, or to `SUSPENDED` if the
+  agent is busy with another task. This replaces "check `answered` to resume" in
+  the Consequences: the agent loop resumes the task, not the agent.
+- `task_id` is `None` when the question arises outside a task, e.g. while the agent
+  reviews its objectives at a scheduled wake-up (VISION §3.3).
+
+The decision is unchanged: `BlockingQuestion` stays a first-class persisted entity.
+Adding the column changes the `blocking_questions` table; per ADR 0014, an existing
+database must be deleted.
