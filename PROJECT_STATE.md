@@ -18,7 +18,7 @@ the Next steps plan below.
 | Generator Agent — interview | ✅ | ✅ | ✅ | ✅ | — (step 6) | ✅ ¹ | ✅ |
 | Generator Agent — org generation | ✅ | ✅ | ✅ | ✅ | — (step 7) | ✅ ¹ | ✅ |
 | Post-generation team setup (user ↔ agents) | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ (step 8) | ✅ |
-| Task entity (per-agent task queue) | — (step 5) | — | — | n/a | — | — | — |
+| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | — | n/a | — | — | — |
 | LLM router | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | LLM clients (Ollama, Anthropic, OpenAI, Google) | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | Async message dispatcher | — | — | — | — | — | — | — |
@@ -1616,6 +1616,85 @@ Branch `feat/structured-outputs`, created from `main` (`c000e25`, PR #8 merged o
 
 ---
 
+## Last session — 2026-12-01 (step 5 — design)
+
+Branch `feat/task-entity`, created from `main` (`297b76f`; PR #9 merged on 2026-11-30,
+merge commit `292db86`). Base green: lint, typecheck, 616 tests. Workflow: `/feature`
+adapted, decided with the user — inline TDD block by block with the user's approval
+at each commit; spec and code reviews by the `spec-reviewer` / `code-reviewer`
+subagents, their full prompts shown first, reports in `docs/reviews/`; Feature Brief
+and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks unchanged).
+
+### Checked (2026-12-01)
+
+- Code: `AgentState.current_task_summary` is only ever written as `None`
+  (`org_generation.py:437`, `conftest.py`, `smoke_team_setup.py`) and read by nothing
+  but `db/convert` and tests, absent from the frontend; `BlockingQuestion` and
+  `Deliverable` reference an agent by `agent_id: str` (no task link, no foreign key);
+  `RouterRequest.complexity` exists only in the ARCHITECTURE §8 sketch; no database
+  file on disk, smoke scripts on `:memory:`; Alembic not in `uv.lock`.
+- Probes (SQLAlchemy 2.1.6, SQLModel 0.0.48, SQLite 3.50.4, `anthropic` 2.1.0):
+  - `create_all` leaves a table that gained a column unchanged and the first read
+    fails with `no such column`; a new table is created in an existing database,
+    the others untouched;
+  - `ADD COLUMN ... NOT NULL` fails without a `DEFAULT`; with one, existing rows get
+    it, but an ORM insert omitting the field still fails (SQLAlchemy sends `NULL`);
+    `DROP COLUMN` works;
+  - `PRAGMA user_version` is written and read back through the async engine
+    (`create_all` leaves it at 0);
+  - a `StrEnum` field becomes a `$ref` whose description `transform_schema` drops; a
+    `Literal` stays an inline `enum` with its description; `ge` / `le` move into the
+    description;
+  - priority levels sort as `high, low, normal, urgent` as text; float midpoint ranks
+    allow about 52 insertions at one spot (integer ranks chosen instead).
+- Alembic batch mode (official docs via Context7, not installed): move and copy for
+  SQLite, `render_as_batch=True` for autogenerate.
+
+### Decided with the user (pros / cons per question)
+
+- Step 4.7 "Stopped at" corrected in the same commit as step 4b's (`443f3a2`).
+- Lifecycle: a question blocks the task, not the agent; statuses `QUEUED`,
+  `IN_PROGRESS`, `SUSPENDED`, `BLOCKED`, `DONE`, `FAILED`, `CANCELLED`; a transition
+  table and function; status / date / `outcome` checks in the model (refined while
+  drafting the ADR: a `CANCELLED` task may have no `started_at`).
+- Order: priority level (`low` / `normal` / `high` / `urgent`), then an integer rank
+  within the level (the user's proposal, over float ranks); `not_before`; `deadline`
+  (the user's proposal); effective order computed at pick time (close deadline
+  first), never written back; switching between loop iterations (`SUSPENDED`), on a
+  higher level or a close deadline only (the user's question).
+- An agent works through its eligible tasks without sleeping in between (the user's
+  point: ARCHITECTURE §5 sleeps after every iteration → fixed in 5.5).
+- Dependencies: `TaskDependency` association table in step 5 (the user: part of the
+  feature), plus a cycle check function.
+- Links point from child to parent (`BlockingQuestion.task_id`, `Deliverable.task_id`,
+  both nullable; `parent_task_id`; `project_id`); `AgentState.current_task_summary`
+  removed — the current task is the agent's `IN_PROGRESS` task.
+- One writer per queue: the receiving agent creates its tasks; a change requested by
+  the user or a manager is applied after at most one justified objection, the user
+  having the last word (the user's proposal); a peer's request is weighed.
+- `outcome` (the user: why not now), set exactly for terminal statuses.
+- `requested_by: str` with the `"user"` sentinel; `StrEnum` for statuses, `Literal`
+  aliases for values an LLM produces.
+- Routing inputs: `TaskComplexity`, `ReasoningTier` = `Literal["low", "medium",
+  "high"]`; the tier is a floor; complexity set by the receiving agent; interim tier
+  `"medium"` in org generation until 7.3.
+- Migration: drop and recreate behind a `user_version` guard (`SchemaVersionError`,
+  non-SQLite URL refused) and a DDL fingerprint test; a migration tool before the
+  first database worth keeping.
+- New package `adjents/tasks/`; ARCHITECTURE §1 and README trees fixed in 5.5.
+
+### Artefacts (2026-12-01)
+
+- `2054c7e` ADR 0014, `8c8ad69` ADR 0011, `628f983` ADR 0015, `011fd28` ADR 0004
+  amendment, `5e8fb4a` Feature Brief, `004186d` plan (blocks 1–6); each checked with
+  markdownlint.
+- Routed (step notes and Technical debt below): agent loop behavior, 7.3, 8.2 / 8.5b,
+  10.1, MessageDispatcher, FastAPI app; "Dependabot Updates" failures.
+
+**Stopped at:** step 5 design done (5.1–5.3). Next: block 1 (`tasks/models.py`, TDD).
+
+---
+
 ## Next steps
 
 Each step follows the same cycle unless stated otherwise: create the branch from an
@@ -1930,10 +2009,12 @@ Branch: `feat/structured-outputs` — before steps 6, 7, 8, which adopt it
 
 Branch: `feat/task-entity` — full `/feature` workflow
 
-- [ ] 5.1 Brainstorming: lifecycle and statuses, priority and reordering (VISION §3.3),
-  requester, links to `AgentState` (`current_task_summary` → `current_task_id`?),
-  `BlockingQuestion`, `Deliverable`, `Project` (v0.2), retrieval queries
-- [ ] 5.1b Routing inputs (consumed by the router in step 10):
+- [x] 5.1 (✅ 2026-12-01, see Last session) Brainstorming: lifecycle and statuses,
+  priority and reordering (VISION §3.3), requester, links to `AgentState`
+  (`current_task_summary` → `current_task_id`?), `BlockingQuestion`, `Deliverable`,
+  `Project` (v0.2), retrieval queries
+- [x] 5.1b (✅ 2026-12-01, ADRs 0014 and 0015) Routing inputs (consumed by the router
+  in step 10):
   - task complexity as a routing input (`RouterRequest.complexity`), carried by `Task`
   - per-agent reasoning tier in `AgentSpec` (VISION §1.2 "complexity threshold"):
     abstract and provider-neutral (never a model ID), set by the Generator from the
@@ -1946,12 +2027,14 @@ Branch: `feat/task-entity` — full `/feature` workflow
     documented; (b) Alembic (new dependency); (c) hand-written migrations. Initial
     inclination: (a) for v0.1, (b) before the first release to real users. ADR to
     write (step 4.2 walkthrough, F22 / Q6)
-- [ ] 5.2 ADR 0011
-- [ ] 5.3 Feature Brief + Implementation Plan
-- [ ] 5.4 TDD: `Task` Pydantic model + SQLModel table + convert functions + tests;
-  `AgentSpec` reasoning-tier field (step 5.1b) + table column + convert functions +
-  tests
-- [ ] 5.5 Update ARCHITECTURE §3, §5 (agent loop step 4) and §8 (router inputs)
+- [x] 5.2 (✅ `8c8ad69`; ADR 0004 amended, `011fd28`) ADR 0011
+- [x] 5.3 (✅ `5e8fb4a`, `004186d`) Feature Brief + Implementation Plan
+- [ ] 5.4 TDD (plan blocks 1–4): `Task` Pydantic model + SQLModel table + convert
+  functions + tests; `AgentSpec` reasoning-tier field (step 5.1b) + table column +
+  convert functions + tests; task links, `AgentState` without task field, schema
+  version guard (ADR 0014)
+- [ ] 5.5 Update ARCHITECTURE §3, §5 (agent loop step 4) and §8 (router inputs); §1
+  and README trees (`tasks/`)
 - [ ] 5.6 Spec review + code review, fixes
 
 ### Step 6 — Walkthrough: Generator Agent interview
@@ -2017,7 +2100,8 @@ Branch: `refactor/walkthrough-org-generation`
   `VALID_VISUAL_CHARACTERS` guard test in `test_models_agents.py`
 - [ ] 7.3 Prompt audit for Claude 5.5 (e.g. `/claude-api prompt-audit`); adopt
   structured outputs (step 4b); the
-  Generator assigns each agent's reasoning tier (step 5.1b) — prompt + validation.
+  Generator assigns each agent's reasoning tier (step 5.1b) — prompt + validation,
+  replacing the interim `"medium"` that org generation sets since step 5 (ADR 0015).
   Decide whether the larger orgs generated by Opus 5.5 are desirable (Sophie: 29
   agents / 18 N-2 / 88 skills vs 13 / 2 / 36 on Opus 4.7 — see step 3 smoke tests).
   From step 4b: the SDK drops a `description` placed next to a `$ref` (a described
@@ -2066,10 +2150,13 @@ Branch: `refactor/walkthrough-team-setup`
 - [ ] 8.5 Notes N1–N3: decide together (fix or accept)
 - [ ] 8.5b Adopt structured outputs (step 4b) for the adjustments extraction; team
   setup / reconfiguration can adjust the agent's reasoning tier (step 5.1b). From
-  step 4b: the extraction returns `dict[str, Any]` today, but a `dict` field becomes
-  an object without properties (only `{}` fits) and a `JsonValue` / `Any` field
-  raises `ValueError` before the request → explicit fields; same output-model rules
-  as 6.3
+  step 5: until 8.2, `_apply_agent_updates` writes a `reasoning_tier` returned by the
+  extraction unchecked through `setattr`, like every field; the tier is not in the
+  agent context message (`utils/agent_context.py`) — add it if it is adjusted in
+  conversation. From step 4b: the extraction returns `dict[str, Any]` today, but a
+  `dict` field becomes an object without properties (only `{}` fits) and a
+  `JsonValue` / `Any` field raises `ValueError` before the request → explicit fields;
+  same output-model rules as 6.3
 - [ ] 8.5c Prompt audit for Claude 5.5 of `agent/intro.md` and
   `extract_agent_adjustments.md` (written for Sonnet 4.6 — e.g.
   `/claude-api prompt-audit`)
@@ -2109,7 +2196,10 @@ Branch: `feat/llm-router` — full `/feature` workflow
   - Contradiction to settle: "Ollama valid for fully local setups" (2026-05-20) vs
     "Generator Agent → always cloud" (rule 4)
   - Agent reasoning tier (step 5.1b) + task complexity + sensitivity + local-first →
-    model and/or effort; route team setup conversations by the agent's tier
+    model and/or effort; route team setup conversations by the agent's tier. From
+    step 5 (ADR 0015): the tier is a floor on the same scale as the complexity;
+    also decide the task type input, complexity per call vs per task, and the
+    per-agent model preference of VISION §3.6
   - Move `effort` + `max_tokens` from caller constants into the router's per-role
     table; the per-role `get_*_client()` methods become request-based routing
   - Map each provider's effort control, refusal / truncation signals and HTTP errors
@@ -2161,7 +2251,7 @@ Branch: `feat/llm-router` — full `/feature` workflow
   `httpx2` because `httpx` is described upstream as no longer actively maintained —
   decide `httpx` vs `httpx2` (ADR candidate) → **step 10**
 - No `Task` entity despite the per-agent task queue in VISION §3.3 / ARCHITECTURE §5
-  → **step 5**
+  → **step 5** (designed in ADR 0011; implementation in progress)
 - ARCHITECTURE: "SQLite is the source of truth" is only stated in §11 (Frontend →
   State principle) although it is cross-cutting (§4 message persistence, §5 loop
   restart, ADR 0004) — promote it to a cross-cutting principle (e.g. §3 Persistence
@@ -2170,8 +2260,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
   for v0.1 short conversations, replace with `WHERE id IN (...)` → **step 6.2**
 - Code review findings on team setup (B1, B2, A1–A5, N1–N3) → **step 8**
 - VISION §1.2 lists a per-agent *complexity threshold* produced by the Generator; it is
-  missing from `AgentSpec` → designed in **step 5.1b**, produced by the Generator in
-  **step 7**, adjustable in **step 8**, consumed by the router in **step 10**
+  missing from `AgentSpec` → designed in **step 5.1b** (ADR 0015: `reasoning_tier`, a
+  floor), produced by the Generator in **step 7**, adjustable in **step 8**, consumed
+  by the router in **step 10**
 - `effort` and `max_tokens` live as constants in each caller (interim, step 3) → move
   into the router's per-role table in **step 10**
 - `model_hint` in prompt frontmatter is informational only (no code reads it) → the
@@ -2200,7 +2291,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
   changes at runtime but lives in the "write-once" spec (ARCHITECTURE §3) → decided
   with the **agent loop** design (walkthrough finding F6, step 4.1)
 - `Message.from_agent` / `to_agent` mix agent IDs and sentinel strings (`"user"`,
-  `"generator"`) → decided with the **MessageDispatcher** design (ARCHITECTURE §4)
+  `"generator"`), and so does `Task.requested_by` (`"user"`, ADR 0011); a task has no
+  link to the message that created it (`source_message_id`, step 5) → decided with
+  the **MessageDispatcher** design (ARCHITECTURE §4)
 - `Deliverable.file_path` is meant to be relative to `data/outputs/`, but nothing
   rejects `..` or absolute paths (path traversal once deliverables are written to
   disk) → **Deliverables feature**
@@ -2227,7 +2320,8 @@ Branch: `feat/llm-router` — full `/feature` workflow
   `conversation_id`: with concurrent writers, messages would be lost →
   **MessageDispatcher** design (walkthrough F30; same code as step 6.2)
 - No schema migration strategy (`create_all` never alters an existing table) →
-  **step 5.1b** (ADR, before the first column change in 5.4)
+  **step 5.1b**: decided in ADR 0014 (drop and recreate behind a schema version
+  guard, plan block 4); its exit condition is tracked with the FastAPI app (below)
 - No repository layer despite ADR 0003's "repository functions" → **step 8.3**
   (walkthrough F28)
 - `make dev` starts `adjents.api.main:app`, which does not exist yet: the backend half
@@ -2284,6 +2378,23 @@ Branch: `feat/llm-router` — full `/feature` workflow
   (proxy, gateway) → decide with the app's environment loading (with F43):
   neutralize, allow, or log them at startup → **FastAPI app** feature (step 4.7,
   block 10)
+- The GitHub "Dependabot Updates" workflow (security update jobs) fails repeatedly: every
+  `npm_and_yarn` job in `/frontend` since 2026-11-10, the `uv` job in `/backend` on
+  2026-11-10 and 2026-11-30 (successes on 2026-11-12, 14 and 16). CI and CodeQL stay
+  green; cause not investigated (seen 2026-12-01, step 5) → **dedicated `chore/` branch**,
+  with the open Dependabot alerts
+- Task queue behavior decided in ADR 0011 and not built in step 5: picking the next
+  eligible task (close deadline first, threshold to set), switching (`SUSPENDED`),
+  rank renumbering, sleeping until the next wake-up or `not_before`, telling a
+  requester about a failed prerequisite, how an objection reaches the user, creating
+  tasks from messages, at most one `IN_PROGRESS` task per agent, the eligibility
+  query (priority stored as text; dates sorted in SQL need UTC normalization),
+  recurring tasks → **agent loop** design
+- ADR 0014 exit condition: a migration tool (Alembic or hand-written, keyed by
+  `user_version`) before the first database worth keeping, at the latest when
+  onboarding is usable end to end; the `agent_state` WebSocket message reads the title
+  of the agent's `IN_PROGRESS` task (`AgentState` has no task field, ADR 0011) →
+  **FastAPI app** feature
 
 ---
 
@@ -2391,3 +2502,13 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-11-30 | (C, schema) `visual_character` exposed in the JSON Schema through a `VisualCharacter` alias: `enum` via `json_schema_extra`, `AfterValidator` kept, type stays `str` | The SDK keeps `enum` (checked), so constrained decoding enforces it — the only `AgentSpec` rule the schema can enforce. Rejected: deferring to 7.3, not exposing it |
 | 2026-11-30 | "LLM clients" Milestone row unchanged by 4b; no dependency added; real API probe of `complete_structured()` at the end of block 2b; inline code review (report in `docs/reviews/`) | The row tracks the multi-provider feature (step 10); adaptive thinking + structured outputs is documented, not checked; no subagent in this step |
 | 2026-11-30 | Step 4b code review (inline, F73–F78, all 🟢): F73, F74, F76 fixed in 4b; F75 → 10.1, F77 → 10.2, F78 accepted | An invalid reply is logged like refusals and truncations, never with a value; the suppressed Pydantic error held the input in `__context__` (checked); the model attribute and the file split depend on step 10 work |
+| 2026-12-01 | Step 5 workflow: `/feature` adapted — inline TDD block by block with the user's approval; spec and code reviews by subagents, their full prompts shown first; Brief and plan in two files | Inline TDD worked in 4.7 and 4b; independent reviewers for a new feature, without losing the context of the decisions |
+| 2026-12-01 | `Task` + `TaskDependency` (ADR 0011): 7 statuses with a transition table; a question blocks the task, not the agent; status / date / `outcome` checks in the model | VISION §3.3 pauses "the affected task"; one source of truth per fact |
+| 2026-12-01 | Queue order: priority level, then integer rank within the level; `not_before`, `deadline`; effective order computed at pick time, never written back; switching between iterations on a higher level or a close deadline | The user's proposals (integer ranks, deadline, switching); a stored order cannot follow time. Rejected: float ranks, global rank, LLM reordering |
+| 2026-12-01 | One writer per queue: the receiving agent creates and changes its tasks; a request from the user or a manager is applied after at most one justified objection, the user having the last word | Rule 2 (message passing); renumbering needs a single writer; the agent can point out a conflict the user does not see |
+| 2026-12-01 | Links from child to parent (`BlockingQuestion.task_id`, `Deliverable.task_id`, `parent_task_id`, `project_id`); dependencies in an association table; `AgentState.current_task_summary` removed | No JSON read-modify-write (F30), reverse queries possible, ready for foreign keys; the current task is the `IN_PROGRESS` one |
+| 2026-12-01 | `StrEnum` for statuses, `Literal` aliases for values an LLM produces (priority, complexity, tier) | A `StrEnum` becomes a `$ref` whose description the SDK drops (checked); statuses are written by code only |
+| 2026-12-01 | Routing inputs (ADR 0015): `TaskComplexity`, `ReasoningTier` = `Literal["low", "medium", "high"]`; the tier is a floor; interim tier `"medium"` in org generation until 7.3 | Neutral inputs for the step 10 router; no model id in agent data; the combination rule needs the router's design |
+| 2026-12-01 | Schema migration (ADR 0014): drop and recreate behind a `user_version` guard (`SchemaVersionError`, non-SQLite URL refused) and a DDL fingerprint test; a migration tool before the first database worth keeping | Nothing to migrate yet; an outdated database fails clearly instead of with `no such column`. Rejected for now: Alembic, hand-written migrations |
+| 2026-12-01 | New package `adjents/tasks/` | Tasks belong to agents and to v0.1, independently of the v0.2 projects |
+| 2026-12-01 | "Dependabot Updates" failures recorded as Technical debt, investigated in a dedicated `chore/` branch | Not CI; outside step 5 |
