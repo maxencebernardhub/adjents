@@ -18,7 +18,7 @@ the Next steps plan below.
 | Generator Agent — interview | ✅ | ✅ | ✅ | ✅ | — (step 6) | ✅ ¹ | ✅ |
 | Generator Agent — org generation | ✅ | ✅ | ✅ | ✅ | — (step 7) | ✅ ¹ | ✅ |
 | Post-generation team setup (user ↔ agents) | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ (step 8) | ✅ |
-| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ✅ | n/a | — | — | — |
+| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ✅ | n/a | ✅ | — | — |
 | LLM router | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | LLM clients (Ollama, Anthropic, OpenAI, Google) | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | Async message dispatcher | — | — | — | — | — | — | — |
@@ -1730,7 +1730,8 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
   `PYTHONPYCACHEPREFIX` per mutation run; all rerun, then the full suite.
 - Routed: redoing a finished task means a new task (terminal statuses allow no
   transition; ADR 0011 does not say it) → agent loop entry in Technical debt.
-- `tasks/models.py` 0 → 292 lines (300 trigger), `test_models_tasks.py` 0 → 538; 784
+- `tasks/models.py` 0 → 292 lines (300 trigger), `test_models_tasks.py` 0 → 539
+  (538 before ruff reordered the imports; corrected after the spec review); 784
   tests; lint, typecheck green.
 
 ### Block 2a — reasoning tier, `AgentState` (`2ab8cf3`)
@@ -1882,8 +1883,31 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
 - README: `tasks/` added to the tree, `projects/` comment fixed.
 - Each commit checked alone with markdownlint.
 
-**Stopped at:** step 5.5 done. Next: block 6 (spec review then code review by the
-`spec-reviewer` / `code-reviewer` subagents, full prompts shown to the user first).
+### Block 6a — spec review (`dd53705`, `09cfe19`, `3447edf`)
+
+- `spec-reviewer` subagent run once, read-only, with a prompt validated by the user
+  (branch, Brief, plan, ADRs, 4.7 conventions, the 12 implementation decisions and
+  their reasons, the routed items, proof required for each finding). Report:
+  `docs/reviews/2026-12-01-task-entity-spec-review.md`.
+- Verdict ⚠️ partially compliant in the strict sense: every decision implemented and
+  tested, no violation; about 236 statements checked accurate. 6 findings (N1 🟠,
+  N2–N6 🟢) and 1 deviation (D1), each verified by the main session (code read,
+  probe, command): all confirmed, all fixed in block 6, none routed.
+- N1: the model-check tests now pass sentinels in `id`, `title`, `description` and
+  check that no sentinel and no date reaches `str(exc)`; green at once, 6 mutations
+  (one value interpolated per message) caught. N2: `creates_cycle` assumes acyclic
+  existing links (probe: an existing cycle returns `True`). N3: ARCHITECTURE §3 says
+  "values an LLM picks from a fixed set of words" (`VisualCharacter` stays a `str`).
+  N4: the migration tool replaces drop and recreate, not the guard (ADR 0014). N5:
+  related ADRs of `convert/agents.py` and `convert/deliverables.py`. N6: line count
+  above.
+- D1, decided with the user (option B of 3): the descriptions of the `Literal`
+  aliases are LLM-facing text in Python source, as ADRs 0011 and 0015 decide; the
+  exception is stated in ARCHITECTURE §3 and in the rule of `.claude/CLAUDE.md`.
+- 833 tests; lint, typecheck, markdownlint green; each commit checked alone.
+
+**Stopped at:** step 5 spec review done. Next: code review (`code-reviewer` subagent,
+full prompt shown to the user first).
 
 ---
 
@@ -2228,7 +2252,7 @@ Branch: `feat/task-entity` — full `/feature` workflow
   version guard (ADR 0014)
 - [x] 5.5 (✅ `21f8133`, `2978bca`) Update ARCHITECTURE §3, §5 (agent loop step 4)
   and §8 (router inputs); §1 and README trees (`tasks/`); §6 `agent_state` task title
-- [ ] 5.6 Spec review + code review, fixes
+- [ ] 5.6 (spec review ✅ `3447edf`) Spec review + code review, fixes
 
 ### Step 6 — Walkthrough: Generator Agent interview
 
@@ -2719,3 +2743,4 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-02 | `Literal` fields read back from a text column with `typing.cast`, validated by the domain model | mypy rejects a `str` for a `Literal`, SQLModel cannot type a column `Literal` (checked); one validation, with the model's error conventions. Rejected: `TypeAdapter`, `model_validate` of a dict |
 | 2026-12-02 | `agents/models.py` stays one module at the 300-line review trigger | One responsibility (agent domain models and their value types), far from the 500 limit; extracting `BlockingQuestion` or the value types moves code with no functional need |
 | 2026-12-02 | Schema version guard: same version → `create_all` (missing tables only); non-SQLite URL refused by `make_engine()` and `create_db_and_tables()`; read, decide, then write | One code path, a complete database unchanged; a clear error where the user meets it first (it was `ModuleNotFoundError`); the driver applies DDL and `PRAGMA` at once (checked), so the order replaces a transaction |
+| 2026-12-02 | The descriptions of `Literal` aliases in LLM output schemas are the one exception to "no prompt strings in Python source", stated in ARCHITECTURE §3 and `.claude/CLAUDE.md` | ADRs 0011 and 0015 put the description on the alias; a prompt file would tie a type to `PromptLoader` and file reads at import; the rule read first must not contradict the code |
