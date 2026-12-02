@@ -1772,8 +1772,33 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
   `org_generation.py` 442 → 444; `test_models_agents.py` 553 → 589,
   `test_db_convert_agents.py` 266 → 303; 796 tests; lint, typecheck green.
 
-**Stopped at:** step 5 block 2a done (`2ab8cf3`). Next: block 2b (`task_id` on
-`BlockingQuestion` and `Deliverable`).
+### Block 2b — task links (`adc60be`)
+
+- Callers: no production code builds a `BlockingQuestion` or a `Deliverable`, only
+  `db/convert` and the tests.
+- Decided with the user (option A of 3): `agents/models.py` reaches the 300-line
+  review trigger and stays one module. Review answer: one responsibility (the agent
+  domain models and their value types), far from the 500 hard limit. Rejected:
+  extracting `BlockingQuestion` or the value types (moves code and imports with no
+  functional need). Where `BlockingQuestion` lives → agent loop entry in Technical
+  debt (its first producer).
+- `BlockingQuestion.task_id` after `agent_id`, `Deliverable.task_id` after
+  `project_id`, both `str | None` and required; nullable columns in the same order;
+  conversions both ways; docstrings (ADR 0004 amended, ADR 0011). The "Related ADRs"
+  sentence of `agents/models.py` rewrapped (a line break split "0006" from its
+  label).
+- Red: 6 failed, all `AttributeError` (no collection error: Pydantic ignores the
+  unknown argument): the 2 "valid" tests, the 2 "outside a task" tests, the 2
+  roundtrips with `task_id=None` (now also `restored == ...`).
+- 8 mutations caught: the 2 new required-field cases, the 2 roundtrips with a task
+  (green before: argument ignored), the 2 roundtrips without (red for another reason),
+  both drift tests (column made `NOT NULL`). Nullable columns: no new `NOT NULL` case.
+- `agents/models.py` 297 → 300 lines, `deliverables/models.py` 41 → 44, `tables.py`
+  211 → 213, `convert/agents.py` 156 → 158, `convert/deliverables.py` 39 → 41; 800
+  tests; lint, typecheck green.
+
+**Stopped at:** step 5 block 2b done (`adc60be`). Next: block 3 (`tasks` /
+`task_dependencies` tables and conversions).
 
 ---
 
@@ -2111,10 +2136,10 @@ Branch: `feat/task-entity` — full `/feature` workflow
     write (step 4.2 walkthrough, F22 / Q6)
 - [x] 5.2 (✅ `8c8ad69`; ADR 0004 amended, `011fd28`) ADR 0011
 - [x] 5.3 (✅ `5e8fb4a`, `004186d`) Feature Brief + Implementation Plan
-- [ ] 5.4 (blocks 1 ✅ `4fc8dc5`, 2a ✅ `2ab8cf3`) TDD (plan blocks 1–4): `Task`
-  Pydantic model + SQLModel table + convert functions + tests; `AgentSpec`
-  reasoning-tier field (step 5.1b) + table column + convert functions + tests; task
-  links, `AgentState` without task field, schema version guard (ADR 0014)
+- [ ] 5.4 (blocks 1 ✅ `4fc8dc5`, 2a ✅ `2ab8cf3`, 2b ✅ `adc60be`) TDD (plan blocks
+  1–4): `Task` Pydantic model + SQLModel table + convert functions + tests;
+  `AgentSpec` reasoning-tier field (step 5.1b) + table column + convert functions +
+  tests; task links, `AgentState` without task field, schema version guard (ADR 0014)
 - [ ] 5.5 Update ARCHITECTURE §3, §5 (agent loop step 4) and §8 (router inputs); §1
   and README trees (`tasks/`)
 - [ ] 5.6 Spec review + code review, fixes
@@ -2474,7 +2499,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
   recurring tasks, redoing a finished task (a new task: terminal statuses allow no
   transition, step 5 block 1), `AgentStatus.WAITING_FOR_HUMAN` (documented as
   "Blocked on a `BlockingQuestion`", while a question blocks the task: give it another
-  meaning or remove it; unused, step 5 block 2a) → **agent loop** design
+  meaning or remove it; unused, step 5 block 2a), where `BlockingQuestion` lives
+  (`agents/models.py` is at the 300-line trigger, step 5 block 2b) → **agent loop**
+  design
 - ADR 0014 exit condition: a migration tool (Alembic or hand-written, keyed by
   `user_version`) before the first database worth keeping, at the latest when
   onboarding is usable end to end; the `agent_state` WebSocket message reads the title
@@ -2601,3 +2628,4 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-02 | Model checks raise constant messages, one per rule, located at the model (`loc == ()`) | The text of an error raised in a validator reaches `str(exc)` as is: quoting a value would bypass `hide_input_in_errors` (checked) |
 | 2026-12-02 | `TaskPriority` / `TaskComplexity` descriptions carried by the aliases, never by the fields | A field description replaces the alias one (checked); the descriptions reach the LLM through structured outputs |
 | 2026-12-02 | `Literal` fields read back from a text column with `typing.cast`, validated by the domain model | mypy rejects a `str` for a `Literal`, SQLModel cannot type a column `Literal` (checked); one validation, with the model's error conventions. Rejected: `TypeAdapter`, `model_validate` of a dict |
+| 2026-12-02 | `agents/models.py` stays one module at the 300-line review trigger | One responsibility (agent domain models and their value types), far from the 500 limit; extracting `BlockingQuestion` or the value types moves code with no functional need |
