@@ -11,7 +11,9 @@ yet. Callers import these functions from `adjents.db.convert`.
 Entry points: `agent_spec_*`, `agent_state_*`, `skill_*`, `blocking_question_*`
 (`_to_table()` / `_from_table()`).
 
-Related ADRs: 0002 (domain models vs tables), 0004 (`BlockingQuestion`).
+Related ADRs: 0002 (domain models vs tables), 0004 (`BlockingQuestion`, amended:
+`task_id`), 0011 (no task field in `AgentState`), 0015 (reasoning tier, read back
+with `cast`).
 """
 
 import json

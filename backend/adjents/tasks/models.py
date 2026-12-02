@@ -269,7 +269,8 @@ def creates_cycle(dependencies: Iterable[TaskDependency], new: TaskDependency) -
     depends on the task, directly or through other tasks.
 
     Args:
-        dependencies: The existing links, across every agent's tasks.
+        dependencies: The existing links, across every agent's tasks. Assumed
+            acyclic, each one checked by this function when it was added.
         new: The link to add.
 
     Returns:

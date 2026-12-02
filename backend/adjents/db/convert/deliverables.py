@@ -8,7 +8,7 @@ them from `adjents.db.convert`.
 
 Entry points: `deliverable_to_table()`, `deliverable_from_table()`.
 
-Related ADRs: 0002 (domain models vs tables).
+Related ADRs: 0002 (domain models vs tables), 0011 (link to the task).
 """
 
 from datetime import datetime

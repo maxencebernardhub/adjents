@@ -58,6 +58,8 @@ make typecheck  # mypy --strict + tsc --noEmit
   outside `./data/`). That is v0.2 scope.
 - No LangChain, LangGraph, LlamaIndex, CrewAI, or AutoGen. See ARCHITECTURE.md §2.
 - No prompt strings in Python source. Prompts live in `backend/adjents/prompts/*.md`.
+  Exception: the description of a `Literal` type alias used in an LLM output schema
+  (ADR 0015; ARCHITECTURE §3).
 - No `any` in TypeScript. No Python subclass per agent.
 - No feature without a test. No dependency added without an explicit request.
 

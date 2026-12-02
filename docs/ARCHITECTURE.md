@@ -148,11 +148,15 @@ types; each module's docstrings are the reference.
   model is built or validated: assignment is not validated, and code that writes
   table rows directly bypasses them.
 - Values only code writes are `StrEnum`s (`AgentStatus`, `TaskStatus`…). Values an
-  LLM produces are `Literal` aliases carrying their description (`TaskPriority`,
-  `TaskComplexity`, `ReasoningTier`): in the JSON Schema a `Literal` stays an inline
-  `enum` with its description, which the Anthropic SDK keeps for structured outputs,
-  while a `StrEnum` becomes a `$ref` whose description it drops (checked). A field
-  using such an alias adds no description of its own: it would replace the alias's.
+  LLM picks from a fixed set of words are `Literal` aliases carrying their
+  description (`TaskPriority`, `TaskComplexity`, `ReasoningTier`): in the JSON Schema
+  a `Literal` stays an inline `enum` with its description, which the Anthropic SDK
+  keeps for structured outputs, while a `StrEnum` becomes a `$ref` whose description
+  it drops (checked). A field using such an alias adds no description of its own: it
+  would replace the alias's. These descriptions are schema metadata the LLM reads,
+  the one exception to "no prompt strings in Python source" (ADR 0011, ADR 0015).
+  `VisualCharacter` stays a `str` whose JSON Schema lists `VISUAL_CHARACTERS` as an
+  `enum` (see `AgentSpec`).
 
 ### Agents are data, not code
 
@@ -649,8 +653,9 @@ deleting the database. So that an outdated database fails clearly rather than wi
 It reads, decides, then writes: SQLite's Python driver applies DDL and `PRAGMA`
 statements at once, even inside `engine.begin()` (checked), so the order, not a
 transaction, keeps a refusal from writing. A test fingerprints the DDL and fails when
-a table changes while `SCHEMA_VERSION` does not. A migration tool replaces the guard
-before the first database worth keeping (ADR 0014).
+a table changes while `SCHEMA_VERSION` does not. Before the first database worth
+keeping, a migration tool replaces drop and recreate, starting from the guard's
+version number (ADR 0014).
 
 The FastAPI app (not written yet) builds the engine and the session factory once
 at startup (`lifespan`) and calls `create_db_and_tables()`; `get_session()` is the
