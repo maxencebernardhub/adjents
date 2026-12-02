@@ -24,6 +24,12 @@ _CREATED_AT = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 _STARTED_AT = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 _COMPLETED_AT = datetime(2026, 12, 1, 11, 0, tzinfo=UTC)
 
+# Content the error messages must never quote: a constant message is what keeps
+# `hide_input_in_errors` effective for an error raised in a validator.
+_SECRET = "SECRET-INPUT"
+# Every input date of this module is in this year: a message quoting a date shows it.
+_INPUT_YEAR = str(_CREATED_AT.year)
+
 
 def make_task() -> Task:
     """A done subtask, so that every field holds a value."""
@@ -58,6 +64,11 @@ def _validate_task(**overrides: object) -> Task:
     return Task.model_validate(
         {
             **make_task().model_dump(),
+            "id": f"{_SECRET}-id",
+            "agent_id": f"{_SECRET}-agent",
+            "requested_by": f"{_SECRET}-requester",
+            "parent_task_id": f"{_SECRET}-parent",
+            "project_id": f"{_SECRET}-project",
             "title": f"{_SECRET} title",
             "description": f"{_SECRET} description",
             **overrides,
@@ -69,21 +80,16 @@ def _error_fields(exc_info: pytest.ExceptionInfo[ValidationError]) -> set[object
     return {error["loc"][0] for error in exc_info.value.errors()}
 
 
-# Content the model-check messages must never quote: a constant message is what keeps
-# `hide_input_in_errors` effective for an error raised in a validator.
-_SECRET = "SECRET-INPUT"
-
-
 def _assert_model_error(
     exc_info: pytest.ExceptionInfo[ValidationError], mentions: str
 ) -> None:
     """One error, located at the model (a rule across fields), naming the rule and
-    quoting no input: no sentinel, and no date (every input date is in 2026)."""
+    quoting no input: no sentinel, and no date."""
     errors = exc_info.value.errors()
     assert [(error["loc"], error["type"]) for error in errors] == [((), "value_error")]
     assert mentions in errors[0]["msg"]
     assert _SECRET not in str(exc_info.value)
-    assert "2026" not in str(exc_info.value)
+    assert _INPUT_YEAR not in str(exc_info.value)
 
 
 # --- TaskStatus ---
@@ -130,8 +136,9 @@ _ALLOWED_PAIRS = [(a, b) for a, b in _PAIRS if b in _EXPECTED_TRANSITIONS[a]]
 _REFUSED_PAIRS = [(a, b) for a, b in _PAIRS if b not in _EXPECTED_TRANSITIONS[a]]
 
 
-def _pair_id(value: object) -> str:
-    return str(value)
+def _id(value: object) -> str:
+    """Test id: a factory's name without `make_`, any other value as a string."""
+    return getattr(value, "__name__", str(value)).removeprefix("make_")
 
 
 def test_transition_table_is_the_adr_table() -> None:
@@ -144,12 +151,12 @@ def test_transition_pair_counts() -> None:
     assert (len(_ALLOWED_PAIRS), len(_REFUSED_PAIRS)) == (12, 37)
 
 
-@pytest.mark.parametrize(("current", "new"), _ALLOWED_PAIRS, ids=_pair_id)
+@pytest.mark.parametrize(("current", "new"), _ALLOWED_PAIRS, ids=_id)
 def test_can_transition_allows(current: TaskStatus, new: TaskStatus) -> None:
     assert can_transition(current, new) is True
 
 
-@pytest.mark.parametrize(("current", "new"), _REFUSED_PAIRS, ids=_pair_id)
+@pytest.mark.parametrize(("current", "new"), _REFUSED_PAIRS, ids=_id)
 def test_can_transition_refuses(current: TaskStatus, new: TaskStatus) -> None:
     """Status to itself, leaving a terminal status, back to queued, and closing or
     blocking a task without going through in_progress."""
@@ -207,7 +214,7 @@ def _validate_lifecycle(
         status=status,
         started_at=_STARTED_AT if started else None,
         completed_at=_COMPLETED_AT if completed else None,
-        outcome="Done." if with_outcome else None,
+        outcome=f"{_SECRET} outcome" if with_outcome else None,
     )
 
 
@@ -220,7 +227,7 @@ _REFUSED_STARTS = [
 ]
 
 
-@pytest.mark.parametrize(("status", "started"), _ACCEPTED_STARTS, ids=_pair_id)
+@pytest.mark.parametrize(("status", "started"), _ACCEPTED_STARTS, ids=_id)
 def test_task_accepts_started_at_consistent_with_status(
     status: TaskStatus, started: bool
 ) -> None:
@@ -233,7 +240,7 @@ def test_task_accepts_started_at_consistent_with_status(
     assert (task.started_at is not None) is started
 
 
-@pytest.mark.parametrize(("status", "started"), _REFUSED_STARTS, ids=_pair_id)
+@pytest.mark.parametrize(("status", "started"), _REFUSED_STARTS, ids=_id)
 def test_task_rejects_started_at_inconsistent_with_status(
     status: TaskStatus, started: bool
 ) -> None:
@@ -259,7 +266,7 @@ _REFUSED_CLOSURES = [c for c in _CLOSURES if c not in _ACCEPTED_CLOSURES]
 
 
 @pytest.mark.parametrize(
-    ("status", "completed", "with_outcome"), _ACCEPTED_CLOSURES, ids=_pair_id
+    ("status", "completed", "with_outcome"), _ACCEPTED_CLOSURES, ids=_id
 )
 def test_task_accepts_closure_consistent_with_status(
     status: TaskStatus, completed: bool, with_outcome: bool
@@ -278,7 +285,7 @@ def test_task_accepts_closure_consistent_with_status(
 
 
 @pytest.mark.parametrize(
-    ("status", "completed", "with_outcome"), _REFUSED_CLOSURES, ids=_pair_id
+    ("status", "completed", "with_outcome"), _REFUSED_CLOSURES, ids=_id
 )
 def test_task_rejects_closure_inconsistent_with_status(
     status: TaskStatus, completed: bool, with_outcome: bool
@@ -384,6 +391,7 @@ _LLM_VALUE_FIELDS = [
     ("priority", TypeAdapter(TaskPriority), _PRIORITIES),
     ("complexity", TypeAdapter(TaskComplexity), _COMPLEXITIES),
 ]
+_LLM_IDS = [field for field, _, _ in _LLM_VALUE_FIELDS]
 
 
 def _expected_field_schema(
@@ -399,7 +407,7 @@ def _expected_field_schema(
     }
 
 
-@pytest.mark.parametrize(("field", "alias", "values"), _LLM_VALUE_FIELDS, ids=_pair_id)
+@pytest.mark.parametrize(("field", "alias", "values"), _LLM_VALUE_FIELDS, ids=_LLM_IDS)
 def test_task_schema_inlines_the_enum_with_the_alias_description(
     field: str, alias: TypeAdapter[str], values: list[str]
 ) -> None:
@@ -409,7 +417,7 @@ def test_task_schema_inlines_the_enum_with_the_alias_description(
     assert schema == _expected_field_schema(field, alias, values)
 
 
-@pytest.mark.parametrize(("field", "alias", "values"), _LLM_VALUE_FIELDS, ids=_pair_id)
+@pytest.mark.parametrize(("field", "alias", "values"), _LLM_VALUE_FIELDS, ids=_LLM_IDS)
 def test_task_enum_and_description_survive_the_structured_output_transform(
     field: str, alias: TypeAdapter[str], values: list[str]
 ) -> None:
@@ -503,10 +511,6 @@ _DATETIME_FIELDS = [
 _CONTENT_FIELDS = [(make_task, "description")]
 
 
-def _id(value: object) -> str:
-    return getattr(value, "__name__", str(value)).removeprefix("make_")
-
-
 @pytest.mark.parametrize(("factory", "field"), _FIELDS, ids=_id)
 def test_every_field_is_required(factory: Callable[[], BaseModel], field: str) -> None:
     """Nullable fields included: a JSON that omits a key fails instead of
@@ -548,8 +552,8 @@ def test_validation_error_hides_the_input(
 ) -> None:
     """Error messages reach exceptions and logs: they name the field, never the
     value."""
-    data = {**factory().model_dump(), field: ["SECRET-INPUT"]}
+    data = {**factory().model_dump(), field: [_SECRET]}
     with pytest.raises(ValidationError) as exc_info:
         type(factory()).model_validate(data)
     assert field in str(exc_info.value)
-    assert "SECRET-INPUT" not in str(exc_info.value)
+    assert _SECRET not in str(exc_info.value)
