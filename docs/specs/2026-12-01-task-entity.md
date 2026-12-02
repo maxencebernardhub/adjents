@@ -76,12 +76,14 @@ are the only callers in step 5.
 - `SCHEMA_VERSION = 1` in `db/tables.py`.
 - `create_db_and_tables()` on a database without tables: creates them and writes
   `SCHEMA_VERSION` into `PRAGMA user_version`.
-- On a database with tables and the same version: succeeds, changes nothing.
+- On a database with tables and the same version: succeeds and creates only the
+  missing tables, so a complete database is unchanged (decided in block 4).
 - On a database with tables and another version (0 included): raises
   `SchemaVersionError` (`db/engine.py`) naming the version found, the version
   expected and the database file; creates and changes nothing.
 - A database URL that is not SQLite is refused with `ValueError` (ADR 0003: v0.1
-  runs on SQLite only), before anything is created.
+  runs on SQLite only), before anything is created, by `make_engine()` and by
+  `create_db_and_tables()` (decided in block 4).
 - A test fails when the DDL fingerprint of the tables changes while
   `SCHEMA_VERSION` does not.
 

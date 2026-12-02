@@ -82,10 +82,11 @@ model and its table change in the same commit.
 ### Block 4 — schema version guard
 
 - `db/tables.py`: `SCHEMA_VERSION = 1`. `db/engine.py`: `SchemaVersionError`;
-  `create_db_and_tables()` refuses a non-SQLite URL (`ValueError`), then reads
-  `user_version` and the table list in one transaction: no table → create + write
-  the version; same version → create the missing tables; other version → raise, no
-  change.
+  `make_engine()` and `create_db_and_tables()` refuse a non-SQLite URL
+  (`ValueError`); the latter reads `user_version` and the table list, then decides
+  before writing (the driver applies DDL and `PRAGMA` at once, even inside
+  `engine.begin()`, checked): no table → create + write the version; same version →
+  create the missing tables; other version → raise, no change.
 - Tests (`test_db_engine.py`, file databases in `tmp_path`): new database gets the
   version; second call passes; version 0 with tables and version 2 refused, nothing
   changed (table list and version read back); version set but no table → treated as

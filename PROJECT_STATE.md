@@ -18,7 +18,7 @@ the Next steps plan below.
 | Generator Agent — interview | ✅ | ✅ | ✅ | ✅ | — (step 6) | ✅ ¹ | ✅ |
 | Generator Agent — org generation | ✅ | ✅ | ✅ | ✅ | — (step 7) | ✅ ¹ | ✅ |
 | Post-generation team setup (user ↔ agents) | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ (step 8) | ✅ |
-| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ⏳ | n/a | — | — | — |
+| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ✅ | n/a | — | — | — |
 | LLM router | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | LLM clients (Ollama, Anthropic, OpenAI, Google) | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | Async message dispatcher | — | — | — | — | — | — | — |
@@ -1826,8 +1826,46 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
   0 → 98; `test_db_tables.py` 269 → 318, `test_db_convert_tasks.py` 0 → 179; 822
   tests; lint, typecheck green.
 
-**Stopped at:** step 5 block 3 done (`cac0a37`). Next: block 4 (schema version guard,
-ADR 0014).
+### Block 4 — schema version guard (`50f6b9a`)
+
+- Probes: `make_engine()` with a non-SQLite URL failed with `ModuleNotFoundError`
+  (`asyncpg`, `aiomysql` not installed), and a stand-in DBAPI module (`module=`)
+  cannot build an engine (`paramstyle`); `create_all`, then `PRAGMA user_version`,
+  then an exception inside `engine.begin()`: 14 tables and version 1 remain — the
+  driver applies DDL and `PRAGMA` at once; an in-memory database starts at version 0
+  without table; the DDL fingerprint is identical in two processes.
+- Decided with the user:
+  - same version (option B of 2, the plan over the Brief): `create_all` creates only
+    the missing tables, so a complete database is unchanged; the Brief is made
+    precise in this commit;
+  - non-SQLite URL (option C of 3): refused by `make_engine()` (a clear error where
+    the user meets it first) and by `create_db_and_tables()` (its precondition, as in
+    the Brief), through one helper naming only the backend, never the URL;
+  - read, decide, then write (no atomicity): a refusal writes nothing; a failure
+    between the creation and the version write leaves tables at version 0, refused at
+    the next start. Transactional DDL routed to the `connect` listener entry.
+- `SCHEMA_VERSION = 1` in `tables.py`; `SchemaVersionError(found, expected,
+  database)`; the side-effect import of `db/tables.py` became `from adjents.db.tables
+  import SCHEMA_VERSION` (the subprocess test still finds the 14 tables). The plan's
+  block 4 text corrected (no "one transaction").
+- Tests: new, current, missing-table, version-without-tables, in-memory databases;
+  version 0 and newer refused, nothing changed (a dropped table stays dropped); the
+  error's attributes and message; non-SQLite refused by both functions, without the
+  password, the guard on a stand-in that only has `url`; DDL fingerprint pinned with
+  `SCHEMA_VERSION`.
+- Red: 2 collection errors; stubbed copies (the two names, no guard): 9 failed for
+  the right reason, 2 more from the copy's location (default-path tests).
+- The "current database unchanged" test strengthened before the mutations: it now
+  checks that a row survives (a `drop_all` + `create_all` kept versions and tables).
+  6 mutations caught: that drop, a `create_all` before the decision, the file path
+  dropped from the message, the full URL in the refusal, `SCHEMA_VERSION = 2`, an
+  added column.
+- Routed: `SchemaVersionError` added to the pickling entry (F64) in Technical debt.
+- `engine.py` 132 → 210 lines, `tables.py` 247 → 256; `test_db_engine.py` 213 → 365,
+  `test_db_tables.py` 318 → 349; 833 tests; lint, typecheck green.
+
+**Stopped at:** step 5.4 done (blocks 1–4). Next: block 5 (ARCHITECTURE §1, §3, §5,
+§8 and the README tree).
 
 ---
 
@@ -2165,11 +2203,11 @@ Branch: `feat/task-entity` — full `/feature` workflow
     write (step 4.2 walkthrough, F22 / Q6)
 - [x] 5.2 (✅ `8c8ad69`; ADR 0004 amended, `011fd28`) ADR 0011
 - [x] 5.3 (✅ `5e8fb4a`, `004186d`) Feature Brief + Implementation Plan
-- [ ] 5.4 (blocks 1 ✅ `4fc8dc5`, 2a ✅ `2ab8cf3`, 2b ✅ `adc60be`, 3 ✅ `cac0a37`)
-  TDD (plan blocks 1–4): `Task` Pydantic model + SQLModel table + convert functions +
-  tests; `AgentSpec` reasoning-tier field (step 5.1b) + table column + convert
-  functions + tests; task links, `AgentState` without task field, schema version
-  guard (ADR 0014)
+- [x] 5.4 (✅ blocks 1 `4fc8dc5`, 2a `2ab8cf3`, 2b `adc60be`, 3 `cac0a37`, 4
+  `50f6b9a`) TDD (plan blocks 1–4): `Task` Pydantic model + SQLModel table + convert
+  functions + tests; `AgentSpec` reasoning-tier field (step 5.1b) + table column +
+  convert functions + tests; task links, `AgentState` without task field, schema
+  version guard (ADR 0014)
 - [ ] 5.5 Update ARCHITECTURE §3, §5 (agent loop step 4) and §8 (router inputs); §1
   and README trees (`tasks/`)
 - [ ] 5.6 Spec review + code review, fixes
@@ -2448,7 +2486,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
   `busy_timeout=5000`) a second writer fails with "database is locked" after 5 s
   (checked); test with two sessions on a `tmp_path` file DB. Also decide whether
   orchestrators may hold a write transaction across an LLM `await` (step 4.6 code
-  review, F69)
+  review, F69). The same listeners can give transactional DDL: today the driver
+  applies DDL and `PRAGMA` at once, even inside `engine.begin()` (checked, step 5
+  block 4), so the schema version guard is not atomic (its order covers it)
 - `MemoryTable` (`memories`) is used by nothing and appears in neither ARCHITECTURE §3
   nor §7 (memory lives in Chroma): SQLite source of truth with Chroma as an index, or a
   dead table → **Memory feature** (walkthrough F29)
@@ -2490,8 +2530,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
   the app calls `load_all()` once at startup (lifespan), so runtime `get()` only hits
   the cache; no async conversion → **FastAPI app** feature (step 4.5 spec review,
   F50)
-- `LLMResponseError`, `LLMRefusalError`, `LLMTruncatedError` and
-  `LLMOutputValidationError` (step 4b) cannot be pickled or deep-copied (keyword-only
+- `LLMResponseError`, `LLMRefusalError`, `LLMTruncatedError`,
+  `LLMOutputValidationError` (step 4b) and `SchemaVersionError` (step 5 block 4)
+  cannot be pickled or deep-copied (keyword-only
   constructors; `BaseException.__reduce__` rebuilds from `args` → `TypeError`,
   checked): a process boundary would turn a refusal into
   another error. No such boundary today → add `__reduce__` + a pickle roundtrip test
@@ -2659,3 +2700,4 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-02 | `TaskPriority` / `TaskComplexity` descriptions carried by the aliases, never by the fields | A field description replaces the alias one (checked); the descriptions reach the LLM through structured outputs |
 | 2026-12-02 | `Literal` fields read back from a text column with `typing.cast`, validated by the domain model | mypy rejects a `str` for a `Literal`, SQLModel cannot type a column `Literal` (checked); one validation, with the model's error conventions. Rejected: `TypeAdapter`, `model_validate` of a dict |
 | 2026-12-02 | `agents/models.py` stays one module at the 300-line review trigger | One responsibility (agent domain models and their value types), far from the 500 limit; extracting `BlockingQuestion` or the value types moves code with no functional need |
+| 2026-12-02 | Schema version guard: same version → `create_all` (missing tables only); non-SQLite URL refused by `make_engine()` and `create_db_and_tables()`; read, decide, then write | One code path, a complete database unchanged; a clear error where the user meets it first (it was `ModuleNotFoundError`); the driver applies DDL and `PRAGMA` at once (checked), so the order replaces a transaction |
