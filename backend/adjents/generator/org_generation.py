@@ -291,6 +291,9 @@ def _resolve_and_build(
                 responsibilities=raw.responsibilities,
                 skill_ids=skill_ids,
                 escalation_rules=raw.escalation_rules,
+                # Interim: the Generator assigns the tier from the role in step 7.3
+                # (ADR 0015 §3).
+                reasoning_tier="medium",
                 scheduler_interval_seconds=raw.scheduler_interval_seconds,
                 work_hours=raw.work_hours,
                 is_paused=True,
@@ -434,7 +437,6 @@ class GeneratorOrgGeneration:
             state = AgentState(
                 agent_id=spec.id,
                 status=AgentStatus.PAUSED,
-                current_task_summary=None,
                 meeting_with=[],
                 updated_at=now,
             )

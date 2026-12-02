@@ -45,6 +45,7 @@ class AgentSpecTable(SQLModel, table=True):
     responsibilities: str  # JSON: list[str]
     skill_ids: str  # JSON: list[str]
     escalation_rules: str  # JSON: list[str]
+    reasoning_tier: str  # ReasoningTier value
     scheduler_interval_seconds: int
     work_hours: str | None
     is_paused: bool
@@ -59,7 +60,6 @@ class AgentStateTable(SQLModel, table=True):
 
     agent_id: str = Field(primary_key=True)
     status: str  # AgentStatus value
-    current_task_summary: str | None
     meeting_with: str  # JSON: list[str]
     updated_at: str  # ISO 8601
 

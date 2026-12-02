@@ -14,6 +14,8 @@ conventions:
   `*_from_table()`.
 - `StrEnum` fields: stored as their string value with `str()`, rebuilt with the
   enum constructor.
+- `Literal` fields (e.g. `ReasoningTier`): stored as their string value, read back
+  with `typing.cast` for mypy only; the domain model validates the value.
 - `metadata` fields: stored in the `metadata_json` column.
 
 `*_from_table()` functions repair nothing. A malformed row raises a `ValueError`

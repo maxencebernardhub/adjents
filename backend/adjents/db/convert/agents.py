@@ -16,12 +16,14 @@ Related ADRs: 0002 (domain models vs tables), 0004 (`BlockingQuestion`).
 
 import json
 from datetime import datetime
+from typing import cast
 
 from adjents.agents.models import (
     AgentSpec,
     AgentState,
     AgentStatus,
     BlockingQuestion,
+    ReasoningTier,
     Skill,
 )
 from adjents.db.tables import (
@@ -45,6 +47,7 @@ def agent_spec_to_table(spec: AgentSpec) -> AgentSpecTable:
         responsibilities=json.dumps(spec.responsibilities),
         skill_ids=json.dumps(spec.skill_ids),
         escalation_rules=json.dumps(spec.escalation_rules),
+        reasoning_tier=spec.reasoning_tier,
         scheduler_interval_seconds=spec.scheduler_interval_seconds,
         work_hours=spec.work_hours,
         is_paused=spec.is_paused,
@@ -64,6 +67,10 @@ def agent_spec_from_table(row: AgentSpecTable) -> AgentSpec:
         responsibilities=json.loads(row.responsibilities),
         skill_ids=json.loads(row.skill_ids),
         escalation_rules=json.loads(row.escalation_rules),
+        # The column is plain text (SQLModel cannot map a `Literal`). The cast only
+        # tells mypy the type: `AgentSpec` still validates the value, and an unknown
+        # tier raises a `ValidationError` on `reasoning_tier`.
+        reasoning_tier=cast(ReasoningTier, row.reasoning_tier),
         scheduler_interval_seconds=row.scheduler_interval_seconds,
         work_hours=row.work_hours,
         is_paused=row.is_paused,
@@ -79,7 +86,6 @@ def agent_state_to_table(state: AgentState) -> AgentStateTable:
     return AgentStateTable(
         agent_id=state.agent_id,
         status=str(state.status),
-        current_task_summary=state.current_task_summary,
         meeting_with=json.dumps(state.meeting_with),
         updated_at=state.updated_at.isoformat(),
     )
@@ -89,7 +95,6 @@ def agent_state_from_table(row: AgentStateTable) -> AgentState:
     return AgentState(
         agent_id=row.agent_id,
         status=AgentStatus(row.status),
-        current_task_summary=row.current_task_summary,
         meeting_with=json.loads(row.meeting_with),
         updated_at=datetime.fromisoformat(row.updated_at),
     )

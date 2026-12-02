@@ -46,6 +46,7 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
         "responsibilities": '["Invoicing"]',
         "skill_ids": '["skill-001"]',
         "escalation_rules": "[]",
+        "reasoning_tier": "medium",
         "scheduler_interval_seconds": 900,
         "work_hours": "09:00-18:00",
         "is_paused": True,
@@ -55,7 +56,6 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
     AgentStateTable: {
         "agent_id": "agent-001",
         "status": "paused",
-        "current_task_summary": None,
         "meeting_with": "[]",
         "updated_at": _NOW,
     },
