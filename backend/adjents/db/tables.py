@@ -22,13 +22,22 @@ team setup and reconfiguration build some rows directly. Importing this module
 registers every table in `SQLModel.metadata`, which `create_all` needs; `db/engine.py`
 imports it.
 
-Entry points: the 14 `*Table` classes.
+`SCHEMA_VERSION` numbers these table definitions: `db/engine.py` writes it into a
+new database and refuses an existing database that holds another version, since
+v0.1 has no migration (ADR 0014). Any change to a table must bump it; a test
+fingerprinting the DDL fails until it is.
+
+Entry points: the 14 `*Table` classes, `SCHEMA_VERSION`.
 
 Related ADRs: 0002 (domain models vs tables), 0003 (async SQLite sessions), 0004
-(BlockingQuestion), 0011 (tasks and their dependencies).
+(BlockingQuestion), 0011 (tasks and their dependencies), 0014 (schema version).
 """
 
 from sqlmodel import Field, SQLModel
+
+# Stored in SQLite's `PRAGMA user_version` (0 = a database created before the
+# guard). 1 = the schema of step 5.
+SCHEMA_VERSION = 1
 
 
 class AgentSpecTable(SQLModel, table=True):

@@ -1,17 +1,21 @@
 """Tests for db.tables: the 14 tables, their schema against the domain, constraints."""
 
+import hashlib
 import types
 from typing import Any, Union, get_args, get_origin
 
 import pytest
 from pydantic import BaseModel
 from sqlalchemy import inspect
+from sqlalchemy.dialects import sqlite
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.schema import CreateTable
 from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from adjents.agents.models import AgentSpec, AgentState, BlockingQuestion, Skill
 from adjents.db.tables import (
+    SCHEMA_VERSION,
     AgentSpecTable,
     AgentStateTable,
     AgentValidationRecordTable,
@@ -316,3 +320,30 @@ async def test_omitted_required_column_fails_at_commit(
     async_session.add(table(**values))
     with pytest.raises(IntegrityError, match="NOT NULL"):
         await async_session.commit()
+
+
+# --- Schema version (ADR 0014) ---
+
+# The schema version and the sha256 of the table definitions it numbers. A table
+# change fails the test below until SCHEMA_VERSION is bumped and this pair updated.
+_PINNED_SCHEMA = (
+    1,
+    "f9f738ddf4f3ea1bc80ccc7e54976df4165d234eb3eef7d1d19f55256551fdd4",
+)
+
+
+def _ddl_fingerprint() -> str:
+    """sha256 of the sorted `CREATE TABLE` statements, compiled for SQLite."""
+    statements = sorted(
+        str(CreateTable(table).compile(dialect=sqlite.dialect())).strip()
+        for table in SQLModel.metadata.sorted_tables
+    )
+    return hashlib.sha256("\n".join(statements).encode()).hexdigest()
+
+
+def test_schema_version_changes_with_the_table_definitions() -> None:
+    """An outdated database is refused only if the version moves with the DDL."""
+    assert (SCHEMA_VERSION, _ddl_fingerprint()) == _PINNED_SCHEMA, (
+        "The table definitions changed: bump SCHEMA_VERSION in db/tables.py "
+        "(ADR 0014) and update _PINNED_SCHEMA with the new version and hash."
+    )
