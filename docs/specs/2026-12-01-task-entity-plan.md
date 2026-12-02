@@ -36,7 +36,7 @@ model and its table change in the same commit.
   `rank` ≥ 0, one `model_validator` for the four checks of the Brief);
   `TaskDependency` (self-dependency rejected); `TASK_TRANSITIONS`,
   `can_transition()`, `creates_cycle()`.
-- Tests: the 15 transition pairs allowed and every other pair refused, terminal
+- Tests: the 12 transition pairs allowed and every other pair refused, terminal
   statuses included; the date / outcome rule status by status (allowed and refused
   combinations); `not_before` < `deadline` (equal refused); parent ≠ id; rank bounds;
   inline `enum` for priority and complexity in the schema and after

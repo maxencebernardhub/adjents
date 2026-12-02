@@ -1,6 +1,6 @@
 # Project State
 
-> Updated: 2026-12-01 | Branch: feat/task-entity | Milestone: v0.1 — MVP
+> Updated: 2026-12-02 | Branch: feat/task-entity | Milestone: v0.1 — MVP
 
 ---
 
@@ -18,7 +18,7 @@ the Next steps plan below.
 | Generator Agent — interview | ✅ | ✅ | ✅ | ✅ | — (step 6) | ✅ ¹ | ✅ |
 | Generator Agent — org generation | ✅ | ✅ | ✅ | ✅ | — (step 7) | ✅ ¹ | ✅ |
 | Post-generation team setup (user ↔ agents) | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ (step 8) | ✅ |
-| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | — | n/a | — | — | — |
+| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ⏳ | n/a | — | — | — |
 | LLM router | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | LLM clients (Ollama, Anthropic, OpenAI, Google) | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | Async message dispatcher | — | — | — | — | — | — | — |
@@ -1691,7 +1691,50 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
 - Routed (step notes and Technical debt below): agent loop behavior, 7.3, 8.2 / 8.5b,
   10.1, MessageDispatcher, FastAPI app; "Dependabot Updates" failures.
 
-**Stopped at:** step 5 design done (5.1–5.3). Next: block 1 (`tasks/models.py`, TDD).
+### Block 1 — `tasks/models.py` (`4fc8dc5`)
+
+- Probe first (pydantic 2.14.1, `anthropic` 2.1.0): an `Annotated[Literal[...],
+  Field(description=...)]` alias gives an inline `enum` with its description, kept by
+  `transform_schema`, without `$defs` when two fields share it; a
+  `Field(description=...)` on the field replaces the alias description (no merge) →
+  the `Task` fields use the aliases bare. `Effort` has only an attribute docstring,
+  which never reaches the schema.
+- Decided with the user:
+  - 12 allowed transitions out of 49 (the plan's "15" was a miscount, corrected in this
+    commit). The 37 refused pairs were checked one by one; the 5 that close or block a
+    task without `IN_PROGRESS` (S→B, S→D, S→F, B→D, B→F) stay refused: `DONE` and
+    `FAILED` are reached only from `IN_PROGRESS`, where the agent writes the outcome;
+    `CANCELLED`, a requester's decision, from any non-terminal status;
+  - `TaskStatus` values in lowercase snake case, like `AgentStatus`;
+  - constant `model_validator` messages, one per rule, located at the model
+    (`loc == ()`): the text of an error raised in a validator reaches `str(exc)` as
+    is, `hide_input_in_errors` does not hide it (probe);
+  - the alias descriptions sent to the LLM (priority: the stored order; complexity:
+    low / medium / high defined).
+- `tasks/models.py`: `TaskStatus`, `TaskPriority`, `TaskComplexity`,
+  `TASK_TRANSITIONS` (typed `Mapping`), `can_transition()`, `Task` (one validator,
+  the first rule broken is reported), `TaskDependency`, `creates_cycle()` (iterative
+  depth-first search from the new prerequisite). `tasks/__init__.py` empty, like the
+  other packages.
+- Red: collection `ModuleNotFoundError`; a stubbed copy (same names, no rule): 67
+  failed (46 `DID NOT RAISE`, 18 assertions, 4 `KeyError: 'description'`), 101 green
+  at once (characterization).
+- 21 one-line mutations (19 in the module, 2 in the test tables), each caught.
+  `task_valid`, `task_dependency_valid` and the first `rank` / `not_before` mutations
+  are caught by a collection error (the factories run at import, `_FIELDS`), hence 2
+  more mutations keeping `make_task()` valid (`le=5000`, a shifted deadline). The 2
+  count tests (12 / 37; 8 / 6 and 7 / 21 lifecycle cases) check the test tables:
+  mutated there.
+- Tooling trap: one mutation went unnoticed because Python reused a stale `.pyc` (same
+  source size, same mtime second as the previous mutation) → a fresh
+  `PYTHONPYCACHEPREFIX` per mutation run; all rerun, then the full suite.
+- Routed: redoing a finished task means a new task (terminal statuses allow no
+  transition; ADR 0011 does not say it) → agent loop entry in Technical debt.
+- `tasks/models.py` 0 → 292 lines (300 trigger), `test_models_tasks.py` 0 → 538; 784
+  tests; lint, typecheck green.
+
+**Stopped at:** step 5 block 1 done (`4fc8dc5`). Next: block 2a (reasoning tier,
+`AgentState` without task field).
 
 ---
 
@@ -2029,10 +2072,10 @@ Branch: `feat/task-entity` — full `/feature` workflow
     write (step 4.2 walkthrough, F22 / Q6)
 - [x] 5.2 (✅ `8c8ad69`; ADR 0004 amended, `011fd28`) ADR 0011
 - [x] 5.3 (✅ `5e8fb4a`, `004186d`) Feature Brief + Implementation Plan
-- [ ] 5.4 TDD (plan blocks 1–4): `Task` Pydantic model + SQLModel table + convert
-  functions + tests; `AgentSpec` reasoning-tier field (step 5.1b) + table column +
-  convert functions + tests; task links, `AgentState` without task field, schema
-  version guard (ADR 0014)
+- [ ] 5.4 (block 1 ✅ `4fc8dc5`) TDD (plan blocks 1–4): `Task` Pydantic model +
+  SQLModel table + convert functions + tests; `AgentSpec` reasoning-tier field (step
+  5.1b) + table column + convert functions + tests; task links, `AgentState` without
+  task field, schema version guard (ADR 0014)
 - [ ] 5.5 Update ARCHITECTURE §3, §5 (agent loop step 4) and §8 (router inputs); §1
   and README trees (`tasks/`)
 - [ ] 5.6 Spec review + code review, fixes
@@ -2389,7 +2432,8 @@ Branch: `feat/llm-router` — full `/feature` workflow
   requester about a failed prerequisite, how an objection reaches the user, creating
   tasks from messages, at most one `IN_PROGRESS` task per agent, the eligibility
   query (priority stored as text; dates sorted in SQL need UTC normalization),
-  recurring tasks → **agent loop** design
+  recurring tasks, redoing a finished task (a new task: terminal statuses allow no
+  transition, step 5 block 1) → **agent loop** design
 - ADR 0014 exit condition: a migration tool (Alembic or hand-written, keyed by
   `user_version`) before the first database worth keeping, at the latest when
   onboarding is usable end to end; the `agent_state` WebSocket message reads the title
@@ -2512,3 +2556,6 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-01 | Schema migration (ADR 0014): drop and recreate behind a `user_version` guard (`SchemaVersionError`, non-SQLite URL refused) and a DDL fingerprint test; a migration tool before the first database worth keeping | Nothing to migrate yet; an outdated database fails clearly instead of with `no such column`. Rejected for now: Alembic, hand-written migrations |
 | 2026-12-01 | New package `adjents/tasks/` | Tasks belong to agents and to v0.1, independently of the v0.2 projects |
 | 2026-12-01 | "Dependabot Updates" failures recorded as Technical debt, investigated in a dedicated `chore/` branch | Not CI; outside step 5 |
+| 2026-12-02 | Task transitions: 12 allowed pairs out of 49; `DONE` / `FAILED` only from `IN_PROGRESS`, `CANCELLED` from any non-terminal status | The 5 shortcuts (S→B, S→D, S→F, B→D, B→F) serve no case that `IN_PROGRESS`, where the agent writes the outcome, does not already serve |
+| 2026-12-02 | Model checks raise constant messages, one per rule, located at the model (`loc == ()`) | The text of an error raised in a validator reaches `str(exc)` as is: quoting a value would bypass `hide_input_in_errors` (checked) |
+| 2026-12-02 | `TaskPriority` / `TaskComplexity` descriptions carried by the aliases, never by the fields | A field description replaces the alias one (checked); the descriptions reach the LLM through structured outputs |
