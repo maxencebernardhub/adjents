@@ -1864,8 +1864,26 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
 - `engine.py` 132 → 210 lines, `tables.py` 247 → 256; `test_db_engine.py` 213 → 365,
   `test_db_tables.py` 318 → 349; 833 tests; lint, typecheck green.
 
-**Stopped at:** step 5.4 done (blocks 1–4). Next: block 5 (ARCHITECTURE §1, §3, §5,
-§8 and the README tree).
+### Block 5 — documentation (`21f8133`, `2978bca`)
+
+- Sections read in full (§1, §3, §5, §6, §8, the README tree); every proposed sentence
+  checked against the code; the full text validated by the user before writing.
+- ARCHITECTURE: §1 tree (`tasks/`; `projects/` now "Projects (v0.2)"); §3 the
+  `Literal` / `StrEnum` convention, an agent's `Task` rows, `AgentSpec.reasoning_tier`,
+  `AgentState` without a task field, `task_id` on `Deliverable` and
+  `BlockingQuestion`, a `Task` and `TaskDependency` section, enum-like serialization,
+  the schema version guard; §5 the lifecycle diagram without `WAITING_FOR_HUMAN` (a
+  question blocks the task), loop steps 4–6 (iterate while a task is eligible, sleep
+  until the next wake-up or `not_before`), a "Task queue" section replacing the open
+  question; §8 the routing inputs (status box, `RouterRequest`, a note under the
+  rules table).
+- Outside the plan, approved by the user: §6, the `task` field of `agent_state` is the
+  title of the `IN_PROGRESS` task.
+- README: `tasks/` added to the tree, `projects/` comment fixed.
+- Each commit checked alone with markdownlint.
+
+**Stopped at:** step 5.5 done. Next: block 6 (spec review then code review by the
+`spec-reviewer` / `code-reviewer` subagents, full prompts shown to the user first).
 
 ---
 
@@ -2208,8 +2226,8 @@ Branch: `feat/task-entity` — full `/feature` workflow
   functions + tests; `AgentSpec` reasoning-tier field (step 5.1b) + table column +
   convert functions + tests; task links, `AgentState` without task field, schema
   version guard (ADR 0014)
-- [ ] 5.5 Update ARCHITECTURE §3, §5 (agent loop step 4) and §8 (router inputs); §1
-  and README trees (`tasks/`)
+- [x] 5.5 (✅ `21f8133`, `2978bca`) Update ARCHITECTURE §3, §5 (agent loop step 4)
+  and §8 (router inputs); §1 and README trees (`tasks/`); §6 `agent_state` task title
 - [ ] 5.6 Spec review + code review, fixes
 
 ### Step 6 — Walkthrough: Generator Agent interview
