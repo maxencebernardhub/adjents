@@ -1733,8 +1733,47 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
 - `tasks/models.py` 0 → 292 lines (300 trigger), `test_models_tasks.py` 0 → 538; 784
   tests; lint, typecheck green.
 
-**Stopped at:** step 5 block 1 done (`4fc8dc5`). Next: block 2a (reasoning tier,
-`AgentState` without task field).
+### Block 2a — reasoning tier, `AgentState` (`2ab8cf3`)
+
+- Callers read in full before the tests: nothing serializes `AgentSpec` field by field
+  (team setup's summary lists its fields; the frontend references none); `make
+  typecheck` covers `adjents/` and `tests/`, not `scripts/`.
+- Probes: mypy `--strict` rejects a `str` column passed to a `Literal` field
+  (`arg-type`), and a literal outside the alias; a SQLModel column typed `Literal`
+  fails at class creation (`TypeError: issubclass() arg 1 must be a class`); with
+  `cast`, the domain model still rejects an unknown value (`literal_error` on the
+  field, input hidden).
+- Decided with the user: option A of 3, `cast(ReasoningTier, row.reasoning_tier)` in
+  `agent_spec_from_table()`, a comment saying why, the convention added to the
+  `db/convert` package docstring (reused for `Task` in block 3). Rejected: a
+  `TypeAdapter` (validates twice; its error quotes the value, without the field name),
+  `model_validate` of a dict (mypy no longer checks any field of the function).
+  `ReasoningTier` description approved (same wording as `TaskComplexity`).
+- `agents/models.py`: `ReasoningTier`; `AgentSpec.reasoning_tier` after
+  `escalation_rules`; `AgentState.current_task_summary` removed (docstring: the
+  current task is the `IN_PROGRESS` one). Tables and conversions follow;
+  `org_generation.py` sets `"medium"` with a comment pointing to 7.3 (3 lines added,
+  1 removed). Fixtures and smoke script: explicit, varied tiers (COO `high`, leads
+  `medium`, N-2 `low`).
+- Red: `test_models_agents.py` collection `ImportError`; a stubbed copy (real models,
+  `ReasoningTier = str`, the old `AgentState` field optional): 12 failed. Other files:
+  65 fixture errors and 3 `AgentState` roundtrips (field still required), the guard on
+  `no such column`, the org generation test on `AttributeError`.
+- 8 mutations caught: the new required-field case, the new `NOT NULL` case (a column
+  default; a nullable column removes the case instead), both drift tests, the
+  `AgentSpec` roundtrip (green before: Pydantic and the table ignored the unknown
+  argument), the guard (a conversion repairing an unknown tier), the interim tier.
+- `smoke_team_setup.py` mock mode green, and mypy `--strict` on it from `backend/`
+  (`MYPYPATH=scripts`).
+- Seen: `agents/models.py` passes 300 lines in block 2b (decision then);
+  `AgentStatus.WAITING_FOR_HUMAN` ("Blocked on a `BlockingQuestion`") contradicts ADR
+  0011 (a question blocks the task) → agent loop entry in Technical debt.
+- `agents/models.py` 276 → 297 lines, `convert/agents.py` 151 → 156,
+  `org_generation.py` 442 → 444; `test_models_agents.py` 553 → 589,
+  `test_db_convert_agents.py` 266 → 303; 796 tests; lint, typecheck green.
+
+**Stopped at:** step 5 block 2a done (`2ab8cf3`). Next: block 2b (`task_id` on
+`BlockingQuestion` and `Deliverable`).
 
 ---
 
@@ -2072,10 +2111,10 @@ Branch: `feat/task-entity` — full `/feature` workflow
     write (step 4.2 walkthrough, F22 / Q6)
 - [x] 5.2 (✅ `8c8ad69`; ADR 0004 amended, `011fd28`) ADR 0011
 - [x] 5.3 (✅ `5e8fb4a`, `004186d`) Feature Brief + Implementation Plan
-- [ ] 5.4 (block 1 ✅ `4fc8dc5`) TDD (plan blocks 1–4): `Task` Pydantic model +
-  SQLModel table + convert functions + tests; `AgentSpec` reasoning-tier field (step
-  5.1b) + table column + convert functions + tests; task links, `AgentState` without
-  task field, schema version guard (ADR 0014)
+- [ ] 5.4 (blocks 1 ✅ `4fc8dc5`, 2a ✅ `2ab8cf3`) TDD (plan blocks 1–4): `Task`
+  Pydantic model + SQLModel table + convert functions + tests; `AgentSpec`
+  reasoning-tier field (step 5.1b) + table column + convert functions + tests; task
+  links, `AgentState` without task field, schema version guard (ADR 0014)
 - [ ] 5.5 Update ARCHITECTURE §3, §5 (agent loop step 4) and §8 (router inputs); §1
   and README trees (`tasks/`)
 - [ ] 5.6 Spec review + code review, fixes
@@ -2433,7 +2472,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
   tasks from messages, at most one `IN_PROGRESS` task per agent, the eligibility
   query (priority stored as text; dates sorted in SQL need UTC normalization),
   recurring tasks, redoing a finished task (a new task: terminal statuses allow no
-  transition, step 5 block 1) → **agent loop** design
+  transition, step 5 block 1), `AgentStatus.WAITING_FOR_HUMAN` (documented as
+  "Blocked on a `BlockingQuestion`", while a question blocks the task: give it another
+  meaning or remove it; unused, step 5 block 2a) → **agent loop** design
 - ADR 0014 exit condition: a migration tool (Alembic or hand-written, keyed by
   `user_version`) before the first database worth keeping, at the latest when
   onboarding is usable end to end; the `agent_state` WebSocket message reads the title
@@ -2559,3 +2600,4 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-02 | Task transitions: 12 allowed pairs out of 49; `DONE` / `FAILED` only from `IN_PROGRESS`, `CANCELLED` from any non-terminal status | The 5 shortcuts (S→B, S→D, S→F, B→D, B→F) serve no case that `IN_PROGRESS`, where the agent writes the outcome, does not already serve |
 | 2026-12-02 | Model checks raise constant messages, one per rule, located at the model (`loc == ()`) | The text of an error raised in a validator reaches `str(exc)` as is: quoting a value would bypass `hide_input_in_errors` (checked) |
 | 2026-12-02 | `TaskPriority` / `TaskComplexity` descriptions carried by the aliases, never by the fields | A field description replaces the alias one (checked); the descriptions reach the LLM through structured outputs |
+| 2026-12-02 | `Literal` fields read back from a text column with `typing.cast`, validated by the domain model | mypy rejects a `str` for a `Literal`, SQLModel cannot type a column `Literal` (checked); one validation, with the model's error conventions. Rejected: `TypeAdapter`, `model_validate` of a dict |
