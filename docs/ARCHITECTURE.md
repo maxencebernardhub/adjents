@@ -645,6 +645,8 @@ deleting the database. So that an outdated database fails clearly rather than wi
 
 - no table: creates every table, then writes the version (an in-memory database is
   always new);
+- tables, none of them an Adjents table (a wrong `DATABASE_URL`): raises
+  `ForeignDatabaseError` whatever the version, and writes nothing;
 - same version: creates only the missing tables — a complete database is unchanged;
 - another version, 0 included (a database created before the guard): raises
   `SchemaVersionError`, naming both versions and the file to delete, before creating

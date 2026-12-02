@@ -14,6 +14,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from adjents.db import engine as engine_module
 from adjents.db.engine import (
+    ForeignDatabaseError,
     SchemaVersionError,
     _async_url,
     create_db_and_tables,
@@ -323,7 +324,7 @@ async def test_create_db_and_tables_refuses_another_version_and_changes_nothing(
     await engine.dispose()
     assert after == before
     error = exc_info.value
-    database = str(tmp_path / "adjents.db")
+    database = str((tmp_path / "adjents.db").resolve())
     assert (error.found, error.expected, error.database) == (
         found,
         SCHEMA_VERSION,
@@ -331,6 +332,49 @@ async def test_create_db_and_tables_refuses_another_version_and_changes_nothing(
     )
     message = str(error)
     assert all(part in message for part in (str(found), str(SCHEMA_VERSION), database))
+
+
+async def test_schema_version_error_names_the_file_by_its_absolute_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative URL depends on the working directory (`make dev` runs from
+    `backend/`): the file to delete is named without ambiguity."""
+    monkeypatch.chdir(tmp_path)
+    engine = make_engine("sqlite+aiosqlite:///rel/adjents.db")
+    await create_db_and_tables(engine)
+    await _execute(engine, "PRAGMA user_version = 0")
+
+    with pytest.raises(SchemaVersionError) as exc_info:
+        await create_db_and_tables(engine)
+
+    await engine.dispose()
+    assert exc_info.value.database == str((tmp_path / "rel" / "adjents.db").resolve())
+
+
+@pytest.mark.parametrize(
+    "found", [0, SCHEMA_VERSION], ids=["no_version", "same_version"]
+)
+async def test_create_db_and_tables_refuses_a_database_without_adjents_tables(
+    tmp_path: Path, found: int
+) -> None:
+    """A `DATABASE_URL` pointing at another application's file: refused whatever its
+    version, nothing written, and no advice to delete it."""
+    engine = _file_engine(tmp_path)
+    await _execute(engine, "CREATE TABLE invoices (id INTEGER PRIMARY KEY)")
+    await _execute(engine, f"PRAGMA user_version = {found}")
+
+    with pytest.raises(ForeignDatabaseError) as exc_info:
+        await create_db_and_tables(engine)
+
+    after = await _version_and_tables(engine)
+    await engine.dispose()
+    assert after == (found, {"invoices"})
+    database = str((tmp_path / "adjents.db").resolve())
+    assert exc_info.value.database == database
+    message = str(exc_info.value)
+    assert database in message
+    assert "DATABASE_URL" in message
+    assert "delete" not in message
 
 
 # --- SQLite only (ADR 0003, 0014) ---
