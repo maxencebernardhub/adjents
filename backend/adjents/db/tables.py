@@ -122,6 +122,7 @@ class DeliverableTable(SQLModel, table=True):
     id: str = Field(primary_key=True)
     agent_id: str
     project_id: str | None
+    task_id: str | None
     title: str
     file_path: str
     created_at: str  # ISO 8601
@@ -150,6 +151,7 @@ class BlockingQuestionTable(SQLModel, table=True):
 
     id: str = Field(primary_key=True)
     agent_id: str
+    task_id: str | None
     question: str
     context: str | None
     answered: bool

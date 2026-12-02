@@ -67,6 +67,7 @@ def make_blocking_question() -> BlockingQuestion:
     return BlockingQuestion(
         id="bq-001",
         agent_id="agent-001",
+        task_id="task-001",
         question="Confirm budget increase for Q3 campaign?",
         context="Current budget is $300.",
         answered=True,
@@ -406,6 +407,7 @@ def test_blocking_question_valid() -> None:
     bq = BlockingQuestion(
         id="bq-001",
         agent_id="agent-001",
+        task_id="task-001",
         question="Should I send the overdue invoice reminder to Acme Corp?",
         context="Invoice #42 is 15 days overdue. Escalation threshold is 14 days.",
         answered=False,
@@ -414,6 +416,7 @@ def test_blocking_question_valid() -> None:
         answered_at=None,
     )
     assert bq.id == "bq-001"
+    assert bq.task_id == "task-001"
     assert bq.answered is False
     assert bq.answer is None
     assert bq.answered_at is None
@@ -423,6 +426,7 @@ def test_blocking_question_answered_state() -> None:
     bq = BlockingQuestion(
         id="bq-002",
         agent_id="agent-001",
+        task_id=None,
         question="Confirm budget increase for Q3 campaign?",
         context=None,
         answered=True,
@@ -439,6 +443,7 @@ def test_blocking_question_no_context() -> None:
     bq = BlockingQuestion(
         id="bq-003",
         agent_id="agent-002",
+        task_id=None,
         question="Proceed with vendor switch?",
         context=None,
         answered=False,
@@ -449,10 +454,18 @@ def test_blocking_question_no_context() -> None:
     assert bq.context is None
 
 
+def test_blocking_question_outside_a_task() -> None:
+    """None when the question arises outside a task, e.g. while the agent reviews its
+    objectives at a scheduled wake-up (ADR 0004 amendment)."""
+    data = {**make_blocking_question().model_dump(), "task_id": None}
+    assert BlockingQuestion.model_validate(data).task_id is None
+
+
 def test_blocking_question_serialisation_roundtrip() -> None:
     bq = BlockingQuestion(
         id="bq-001",
         agent_id="agent-001",
+        task_id="task-002",
         question="Approve the new pricing tier?",
         context="Current tier expires end of month.",
         answered=False,

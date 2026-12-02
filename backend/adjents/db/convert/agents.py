@@ -132,6 +132,7 @@ def blocking_question_to_table(bq: BlockingQuestion) -> BlockingQuestionTable:
     return BlockingQuestionTable(
         id=bq.id,
         agent_id=bq.agent_id,
+        task_id=bq.task_id,
         question=bq.question,
         context=bq.context,
         answered=bq.answered,
@@ -145,6 +146,7 @@ def blocking_question_from_table(row: BlockingQuestionTable) -> BlockingQuestion
     return BlockingQuestion(
         id=row.id,
         agent_id=row.agent_id,
+        task_id=row.task_id,
         question=row.question,
         context=row.context,
         answered=row.answered,

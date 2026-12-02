@@ -258,6 +258,7 @@ async def test_blocking_question_roundtrip(async_session: AsyncSession) -> None:
     bq = BlockingQuestion(
         id="bq-001",
         agent_id="agent-001",
+        task_id="task-001",
         question="Send overdue reminder to Acme Corp?",
         context="Invoice #42 is 15 days overdue.",
         answered=False,
@@ -283,6 +284,7 @@ async def test_blocking_question_answered_roundtrip(
     bq = BlockingQuestion(
         id="bq-002",
         agent_id="agent-001",
+        task_id=None,
         question="Approve Q3 budget?",
         context=None,
         answered=True,
@@ -299,5 +301,7 @@ async def test_blocking_question_answered_roundtrip(
     )
     assert stored is not None
     restored = blocking_question_from_table(stored)
+    assert restored == bq
     assert restored.answered is True
     assert restored.answered_at == bq.answered_at
+    assert restored.task_id is None

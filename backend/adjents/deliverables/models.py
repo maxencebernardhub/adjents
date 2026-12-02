@@ -9,7 +9,7 @@ conversion functions exist in `db/tables.py` and `db/convert/deliverables.py`.
 
 Entry points: `Deliverable`.
 
-Related ADRs: 0002 (domain models vs tables).
+Related ADRs: 0002 (domain models vs tables), 0011 (link to the task).
 """
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
@@ -26,6 +26,8 @@ class Deliverable(BaseModel):
         agent_id: Id of the producing agent.
         project_id: Id of the related `Project`; None if produced during daily
             operations.
+        task_id: Id of the `Task` it was produced for; None if produced outside a
+            task.
         title: Display title.
         file_path: Path of the file, relative to `data/outputs/`.
         created_at: Creation time.
@@ -36,6 +38,7 @@ class Deliverable(BaseModel):
     id: str
     agent_id: str
     project_id: str | None
+    task_id: str | None
     title: str
     file_path: str
     created_at: AwareDatetime

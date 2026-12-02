@@ -13,6 +13,7 @@ def make_deliverable() -> Deliverable:
         id="del-001",
         agent_id="agent-001",
         project_id="proj-001",
+        task_id="task-001",
         title="Q1 Invoice Batch",
         file_path="agent-001/2026-05-20_q1-invoice-batch.md",
         created_at=datetime(2026, 5, 20, tzinfo=UTC),
@@ -31,6 +32,7 @@ def test_deliverable_valid() -> None:
     d = make_deliverable()
     assert d.id == "del-001"
     assert d.project_id == "proj-001"
+    assert d.task_id == "task-001"
     assert d.file_path.startswith("agent-001/")
 
 
@@ -38,6 +40,11 @@ def test_deliverable_no_project() -> None:
     """project_id=None for deliverables produced outside a project."""
     daily = _validate_deliverable(id="del-002", project_id=None)
     assert daily.project_id is None
+
+
+def test_deliverable_outside_a_task() -> None:
+    """task_id=None for a deliverable produced outside a task (ADR 0011 §5)."""
+    assert _validate_deliverable(task_id=None).task_id is None
 
 
 @pytest.mark.parametrize("field", list(Deliverable.model_fields))

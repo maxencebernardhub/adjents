@@ -93,6 +93,7 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
         "id": "del-001",
         "agent_id": "agent-001",
         "project_id": None,
+        "task_id": None,
         "title": "Daily ops note",
         "file_path": "agent-001/2026-05-20_daily-ops.md",
         "created_at": _NOW,
@@ -111,6 +112,7 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
     BlockingQuestionTable: {
         "id": "bq-001",
         "agent_id": "agent-001",
+        "task_id": "task-001",
         "question": "Approve the Q3 budget?",
         "context": None,
         "answered": False,

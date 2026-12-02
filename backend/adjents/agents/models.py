@@ -26,9 +26,9 @@ Entry points: `AgentSpec`, `AgentState`, `AgentStatus`, `Skill`,
 `BlockingQuestion`, `ReasoningTier`, `VisualCharacter`, `WorkHours`,
 `VISUAL_CHARACTERS`, `SCHEDULER_INTERVAL_MIN`, `SCHEDULER_INTERVAL_MAX`.
 
-Related ADRs: 0002 (domain models vs tables), 0004 (BlockingQuestion), 0006 (agents
-start paused), 0009 (direct reconfiguration), 0010 (agents are data, not code), 0011
-(no task field in `AgentState`), 0015 (reasoning tier).
+Related ADRs: 0002 (domain models vs tables), 0004 (BlockingQuestion, amended), 0006
+(agents start paused), 0009 (direct reconfiguration), 0010 (agents are data, not
+code), 0011 (no task field in `AgentState`), 0015 (reasoning tier).
 """
 
 from enum import StrEnum
@@ -267,6 +267,8 @@ class BlockingQuestion(BaseModel):
     Attributes:
         id: UUID; the `question_id` of the WebSocket protocol.
         agent_id: Id of the agent that asked.
+        task_id: The `Task` the question blocks; None when it arises outside a
+            task (ADR 0004 amendment).
         question: The question shown to the user.
         context: Why the agent needs this decision, if given.
         answered: Whether the user has answered.
@@ -279,6 +281,7 @@ class BlockingQuestion(BaseModel):
 
     id: str
     agent_id: str
+    task_id: str | None
     question: str
     context: str | None
     answered: bool
