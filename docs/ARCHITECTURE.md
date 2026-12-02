@@ -23,7 +23,8 @@ adjents/
 │   │   ├── router/              # LLM routing logic (local vs cloud)
 │   │   ├── llm/                 # LLM client abstractions (Ollama + cloud providers)
 │   │   ├── scheduler/           # Agent loop runner (asyncio tasks + pause/resume)
-│   │   ├── projects/            # Project and task management (v0.2)
+│   │   ├── tasks/               # Per-agent task queue: Task, TaskDependency (ADR 0011)
+│   │   ├── projects/            # Projects (v0.2)
 │   │   ├── deliverables/        # Deliverable writing and indexing
 │   │   ├── api/                 # FastAPI routes + WebSocket handlers
 │   │   ├── db/                  # SQLModel tables, domain ↔ row conversion, async engine
@@ -146,6 +147,12 @@ types; each module's docstrings are the reference.
 - Field constraints define what valid data is, for every writer. They apply when a
   model is built or validated: assignment is not validated, and code that writes
   table rows directly bypasses them.
+- Values only code writes are `StrEnum`s (`AgentStatus`, `TaskStatus`…). Values an
+  LLM produces are `Literal` aliases carrying their description (`TaskPriority`,
+  `TaskComplexity`, `ReasoningTier`): in the JSON Schema a `Literal` stays an inline
+  `enum` with its description, which the Anthropic SDK keeps for structured outputs,
+  while a `StrEnum` becomes a `$ref` whose description it drops (checked). A field
+  using such an alias adds no description of its own: it would replace the alias's.
 
 ### Agents are data, not code
 
@@ -169,6 +176,7 @@ that is untested, untyped and unreviewed.
   position, schedule (see below);
 - its `Skill` rows (`skill_ids`);
 - one `AgentState` row — runtime status;
+- its `Task` rows — its queue (§5);
 - one namespaced Chroma collection — its memory (§7).
 
 System prompts are fixed texts shared per agent type (`prompts/agent/`,
@@ -213,6 +221,7 @@ class AgentSpec(BaseModel):
     responsibilities: list[str]
     skill_ids: list[str]             # v0.1: descriptive only; v0.2: executable
     escalation_rules: list[str]
+    reasoning_tier: ReasoningTier    # "low" | "medium" | "high": a floor (ADR 0015)
     scheduler_interval_seconds: int  # Autonomous wake-up interval, 300–3600 s
     work_hours: WorkHours | None     # e.g. "09:00-18:00"; None = always active
     is_paused: bool                  # User-controlled pause
@@ -227,6 +236,12 @@ class AgentSpec(BaseModel):
 midnight: `"22:00-02:00"` runs from 22:00 to 02:00 the next day. Equal start and end
 are rejected: they could mean an empty window or the whole day, and "always active"
 is spelled `None`.
+
+`reasoning_tier` is the minimum reasoning level the agent's role requires on any of
+its tasks — a routing input on the same scale as `Task.complexity`, never a model or
+a provider (ADR 0015, §8). The Generator is meant to set it from the role and
+responsibilities, never from `level`; until step 7.3, org generation gives every
+agent `"medium"`. It is not a structural field (ADR 0009).
 
 `visual_character` must be one of the sprite identifiers of `VISUAL_CHARACTERS`
 (`agents/models.py`; e.g. `"character_suit"`, `"character_creative"`,
@@ -265,13 +280,16 @@ class AgentStatus(StrEnum):
 class AgentState(BaseModel):
     agent_id: str
     status: AgentStatus
-    current_task_summary: str | None
     meeting_with: list[str]          # Agent IDs if in a meeting
     updated_at: AwareDatetime
 ```
 
 `AgentState` is stored in SQLite and broadcast via WebSocket on every change. The
 PixiJS workspace and the org chart view both consume it.
+
+`AgentState` has no task field: the agent's current task is its `IN_PROGRESS` `Task`
+(ADR 0011), so the state cannot disagree with the task's status. The `agent_state`
+WebSocket message (§6) is meant to read that task's title when it is sent.
 
 `AgentState` records are created by `GeneratorOrgGeneration.generate()` alongside their
 corresponding `AgentSpec`, with `status = PAUSED`. This guarantees that every `AgentSpec`
@@ -447,6 +465,7 @@ class Deliverable(BaseModel):
     id: str
     agent_id: str
     project_id: str | None           # None if produced during daily operations
+    task_id: str | None              # the Task it was produced for; None outside a task
     title: str
     file_path: str                   # Relative path under data/outputs/
     created_at: AwareDatetime
@@ -462,6 +481,7 @@ WebSocket response. See ADR 0004.
 class BlockingQuestion(BaseModel):
     id: str
     agent_id: str
+    task_id: str | None    # the Task it blocks; None outside a task
     question: str
     context: str | None    # why the agent needs this decision
     answered: bool
@@ -472,6 +492,68 @@ class BlockingQuestion(BaseModel):
 
 The answer fields are consistent, checked at validation: an answered question has an
 `answer` and an `answered_at`, an unanswered one has neither.
+
+A question blocks its task, not the agent: the task becomes `BLOCKED` and the agent
+goes on with its other eligible tasks; once answered, the task goes back to
+`IN_PROGRESS`, or to `SUSPENDED` if the agent is busy (ADR 0004, amended; ADR 0011).
+
+### `Task` and `TaskDependency`
+
+A unit of work in an agent's queue (VISION §3.3, ADR 0011), defined in
+`tasks/models.py`. No code produces or reads tasks yet: the agent loop will (§5).
+
+```python
+class TaskStatus(StrEnum):
+    QUEUED = "queued"              # waiting, never started
+    IN_PROGRESS = "in_progress"    # the task the agent works on
+    SUSPENDED = "suspended"        # started, set aside for a more pressing task
+    BLOCKED = "blocked"            # started, waiting on a question or on subtasks
+    DONE = "done"                  # terminal
+    FAILED = "failed"              # terminal: cannot be retried
+    CANCELLED = "cancelled"        # terminal
+
+TaskPriority = Literal["low", "normal", "high", "urgent"]
+TaskComplexity = Literal["low", "medium", "high"]   # routing input (ADR 0015)
+
+class Task(BaseModel):
+    id: str
+    agent_id: str                       # the assignee, whose queue holds the task
+    requested_by: str                   # agent id or "user"; own id for a self-given task
+    parent_task_id: str | None          # the task this one was delegated from
+    project_id: str | None              # v0.2
+    title: str
+    description: str
+    status: TaskStatus
+    priority: TaskPriority
+    rank: int                           # ≥ 0: order within the priority level
+    complexity: TaskComplexity
+    not_before: AwareDatetime | None    # not eligible before this time
+    deadline: AwareDatetime | None
+    created_at: AwareDatetime
+    started_at: AwareDatetime | None    # first move to IN_PROGRESS
+    completed_at: AwareDatetime | None  # move to a terminal status
+    outcome: str | None                 # what was done, or why it failed / was cancelled
+
+class TaskDependency(BaseModel):
+    task_id: str                        # the task that waits
+    depends_on_task_id: str             # its prerequisite
+```
+
+Checked at validation: `started_at` is `None` for `QUEUED`, set for `IN_PROGRESS`,
+`SUSPENDED`, `BLOCKED`, `DONE` and `FAILED`, either for `CANCELLED`; `completed_at`
+and `outcome` are set exactly for terminal statuses; `not_before` is strictly before
+`deadline`; a task is not its own parent and does not depend on itself.
+
+A model checks a value, not a change. The allowed changes of status are in
+`TASK_TRANSITIONS`, read by `can_transition()`: `DONE` and `FAILED` are reached only
+from `IN_PROGRESS`, `CANCELLED` from any non-terminal status, and nothing leaves a
+terminal status. `creates_cycle()` tells whether a new dependency would close a
+cycle. The writer calls both before writing (ADR 0011 §2, §4).
+
+Links point from the child to the task — `BlockingQuestion.task_id`,
+`Deliverable.task_id`, `Task.parent_task_id` — never a JSON list on the task;
+prerequisites are `TaskDependency` rows, keyed by the pair. There are no foreign keys
+between the tables yet.
 
 ---
 
@@ -498,7 +580,7 @@ re-exported by the package) translate between the two layers.
 
 ### Fields requiring serialization
 
-Two types of fields require explicit serialization in the `db/` layer:
+Three kinds of fields require explicit serialization in the `db/` layer:
 
 **`datetime` fields** are stored as ISO 8601 strings (`datetime.isoformat()`) in all
 table classes and read back with `datetime.fromisoformat()`: the roundtrip keeps the
@@ -511,6 +593,11 @@ with `timezone=True`.
 **`list[str]` and `dict[str, JsonValue]` fields** are stored as JSON text (`json.dumps` /
 `json.loads`). The table column name differs from the Pydantic field name when needed
 to avoid SQLAlchemy reserved names (e.g. `metadata` → `metadata_json`).
+
+**Enum-like fields** are stored as their string value: a `StrEnum` with `str()`,
+rebuilt with its constructor; a `Literal` (e.g. `TaskPriority`) as is, read back with
+`typing.cast` for mypy only — the domain model validates the value (SQLModel cannot
+type a column as a `Literal`, checked).
 
 | Model | Field | SQLite storage |
 | --- | --- | --- |
@@ -533,18 +620,37 @@ time: the module provides factories, and the caller passes their results on.
 ```python
 def make_engine(url: str | None = None) -> AsyncEngine: ...
     # url, else DATABASE_URL, else <repository root>/data/adjents.db (absolute,
-    # independent of the working directory); "sqlite://" → "sqlite+aiosqlite://"
+    # independent of the working directory); "sqlite://" → "sqlite+aiosqlite://";
+    # any other database → ValueError (v0.1 runs on SQLite only, ADR 0003)
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]: ...
     # expire_on_commit=False: objects stay readable after a commit
 
 async def create_db_and_tables(engine: AsyncEngine) -> None: ...
-    # creates the database directory, then the missing tables (never alters one)
+    # creates the database directory, then applies the schema version guard (below)
 
 async def get_session(
     factory: async_sessionmaker[AsyncSession],
 ) -> AsyncGenerator[AsyncSession]: ...
 ```
+
+**Schema version guard (ADR 0014).** v0.1 has no migration: a schema change means
+deleting the database. So that an outdated database fails clearly rather than with
+`no such column`, `SCHEMA_VERSION` (`db/tables.py`) numbers the table definitions and
+`create_db_and_tables()` compares it with SQLite's `PRAGMA user_version`:
+
+- no table: creates every table, then writes the version (an in-memory database is
+  always new);
+- same version: creates only the missing tables — a complete database is unchanged;
+- another version, 0 included (a database created before the guard): raises
+  `SchemaVersionError`, naming both versions and the file to delete, before creating
+  or changing anything.
+
+It reads, decides, then writes: SQLite's Python driver applies DDL and `PRAGMA`
+statements at once, even inside `engine.begin()` (checked), so the order, not a
+transaction, keeps a refusal from writing. A test fingerprints the DDL and fails when
+a table changes while `SCHEMA_VERSION` does not. A migration tool replaces the guard
+before the first database worth keeping (ADR 0014).
 
 The FastAPI app (not written yet) builds the engine and the session factory once
 at startup (`lifespan`) and calls `create_db_and_tables()`; `get_session()` is the
@@ -663,18 +769,19 @@ might run in several processes or on several machines.
           ▼
       [ IDLE ]  ←──────────────────────────────┐
           │                                     │
-          │  scheduler fires OR message arrives │  task complete / nothing to do
+          │  wake-up, message or new task       │  no eligible task left
           ▼                                     │
      [ WORKING ] ────────────────────────────── ┘
-          │
-          │  needs human decision
-          ▼
-  [ WAITING_FOR_HUMAN ] ── user responds ──→ [ WORKING ]
           │
           │  user clicks pause
           ▼
       [ PAUSED ] ── user resumes ──→ [ IDLE ]
 ```
+
+A decision the agent cannot make blocks the task, not the agent: the task becomes
+`BLOCKED` on a `BlockingQuestion`, and the agent goes on with its other eligible
+tasks (ADR 0011, ADR 0004 amended). `AgentStatus.WAITING_FOR_HUMAN` still exists,
+unused; its meaning is decided with the agent loop.
 
 Agents are created with `is_paused = True`. They transition to `IDLE` after the user
 meets each N-1 agent one-on-one (or explicitly skips the step). These conversations are
@@ -702,22 +809,43 @@ Each iteration:
   1. Read agent config (AgentSpec) and state (AgentState) from SQLite
   2. If is_paused → sleep 60s → repeat
   3. If outside work_hours → sleep 300s → repeat
-  4. Dequeue next task from task queue (if any)
-  5. Run think_and_act(agent, task):
+  4. Pick the next eligible task (Task queue below), if any
+  5. Run think_and_act(agent, task) — with no task at a scheduled wake-up:
        a. Retrieve relevant memories via Chroma similarity search
        b. Build context: system prompt + memories + recent messages
        c. Call LLM via the router
        d. Parse LLM output → messages to send / tasks to delegate /
           deliverables to write / blocking questions to raise
-       e. Execute: send messages, write files, update AgentState
-  6. Sleep scheduler_interval_seconds → repeat
+       e. Execute: send messages, write files, update the Task and AgentState
+  6. If a task is still eligible → repeat at once. Otherwise sleep until the next
+     scheduled wake-up (scheduler_interval_seconds) or the next not_before,
+     whichever comes first; a new task or message wakes the agent → repeat
 ```
 
-> **Open question — task queue**: step 4 (and VISION §3.3) assume a per-agent,
-> priority-ordered task queue, but no `Task` entity exists yet in the models (§3).
-> Its lifecycle, priority and links to `AgentState`, `BlockingQuestion` and
-> `Deliverable` will be designed in ADR 0011 (planned); this loop will be updated
-> accordingly.
+### Task queue
+
+> **Status:** the data and the rules that define valid data exist (§3); the behavior
+> below is decided (ADR 0011) and built with the agent loop.
+
+- **One writer per queue.** An agent creates and changes only its own tasks. A
+  requester — another agent, or the user in a conversation — sends a message; the
+  receiving agent creates the task (`requested_by` = the sender) and sets its
+  priority (asking the requester, VISION §3.3), rank and complexity. A change
+  requested by the user or by a manager in the reporting line is applied after at
+  most one justified objection; the user has the last word. A peer's request is
+  weighed.
+- **Order.** Stored: priority level first, then `rank` within the level (a new task
+  goes to the end of its level). Effective, computed at pick time and never written
+  back: a task whose deadline is close comes first, earliest deadline first, then the
+  stored order.
+- **Eligibility.** `QUEUED` or `SUSPENDED`, `not_before` unset or past, every
+  prerequisite `DONE`. A task whose prerequisite ends `FAILED` or `CANCELLED` never
+  becomes eligible; its requester is told.
+- **Switching.** Between two iterations, never during an LLM call: if the best
+  eligible task has a higher level than the current one, or a close deadline, the
+  current task becomes `SUSPENDED`. A difference in rank alone never switches.
+- **Blocking.** A task waiting on a `BlockingQuestion` or on its subtasks is
+  `BLOCKED`; the agent goes on with its other tasks.
 
 ### Why asyncio tasks and not APScheduler or Celery
 
@@ -799,7 +927,7 @@ deliverables — flow through this single channel.
 ### Message types (server → client)
 
 ```python
-{"type": "agent_state",       "agent_id": "...", "status": "working", "task": "..."}
+{"type": "agent_state",       "agent_id": "...", "status": "working", "task": "..."}  # title of the IN_PROGRESS task
 {"type": "message",           "conversation_id": "...", "message": {...}}
 {"type": "blocking_question", "agent_id": "...", "question": "...", "id": "..."}
 {"type": "deliverable",       "deliverable": {...}}
@@ -858,17 +986,20 @@ makes cost tracking and routing rule changes easy — one place to update.
 > roles that exist today, through one method per role: `get_generator_client()`
 > (`claude-opus-5-5`) and `get_team_setup_client()` (`claude-sonnet-5-5`). Callers
 > never name a model. The request-based design below is a sketch, revisited in step
-> 10. Inputs under discussion: per-agent reasoning tier and task complexity (step 5),
-> per-role provider selection among Anthropic / OpenAI / Gemini, fallback policy,
-> per-call tracing, and sampling parameters (e.g. temperature) for non-Anthropic
-> providers.
+> 10. The two abstract routing inputs exist in the data (ADR 0015): `Task.complexity`,
+> what a task needs, and `AgentSpec.reasoning_tier`, a floor — the minimum the agent's
+> role needs. Both are `low` / `medium` / `high`, never a model name. Under
+> discussion: their combination rule (for instance, the higher of the two), per-role
+> provider selection among Anthropic / OpenAI / Gemini, fallback policy, per-call
+> tracing, and sampling parameters (e.g. temperature) for non-Anthropic providers.
 
 ```python
 class RouterRequest(BaseModel):
     agent_id: str
     task_type: str     # "interview", "planning", "chat", "writing", ...
     sensitivity: str   # "low", "medium", "high"
-    complexity: str    # "low", "medium", "high"
+    complexity: TaskComplexity       # from Task.complexity (ADR 0015)
+    reasoning_tier: ReasoningTier    # from AgentSpec: a floor (ADR 0015)
 
 class RouterDecision(BaseModel):
     provider: str      # "ollama", "anthropic", "openai", "google"
@@ -890,6 +1021,9 @@ class RouterDecision(BaseModel):
 | sensitivity = high | Local Ollama | Privacy: sensitive data never leaves the machine |
 | complexity = high | Cloud — `claude-sonnet-5-5` | Local models insufficient for complex reasoning |
 | All other tasks | Local Ollama | Fast, private, offline-capable, free |
+
+In this table, `complexity` is the reasoning need once task complexity and agent tier
+are combined (step 10).
 
 The user can set a preferred cloud provider (Anthropic / OpenAI / Google) in settings.
 Per-agent model preferences are respected as hints, overridden only by sensitivity
