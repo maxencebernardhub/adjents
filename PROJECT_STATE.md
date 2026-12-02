@@ -1797,8 +1797,37 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
   211 → 213, `convert/agents.py` 156 → 158, `convert/deliverables.py` 39 → 41; 800
   tests; lint, typecheck green.
 
-**Stopped at:** step 5 block 2b done (`adc60be`). Next: block 3 (`tasks` /
-`task_dependencies` tables and conversions).
+### Block 3 — tables and conversions (`cac0a37`)
+
+- Probe first: two `Field(primary_key=True)` columns give `PRIMARY KEY (task_id,
+  depends_on_task_id)` with both columns `NOT NULL` (SQLite otherwise accepts `NULL`
+  in a non-integer key); `session.get()` takes the pair as a tuple; a duplicate pair
+  fails (`UNIQUE`), an omitted key column or a raw `NULL` too (`NOT NULL`).
+- `TaskTable` (17 columns in the model's order, nullable exactly where the domain
+  accepts `None`, no default) and `TaskDependencyTable` (keyed by the pair);
+  `db/convert/tasks.py`: `str()` / `TaskStatus(...)` for the status, `cast` for
+  priority and complexity (block 2a convention), two private helpers for the 4
+  nullable dates (approved by the user; the other submodules keep their inline
+  conditionals); re-exported by the package. Docstrings: 12 → 14 tables, 24 → 28
+  functions, ADR 0011; `tasks/models.py` no longer says that no table exists.
+- Tests: `test_db_convert_tasks.py` (roundtrips with every nullable set and unset,
+  enums stored as their value, guards on a corrupted status, priority, complexity and
+  self-dependency); `test_db_tables.py` (2 valid rows, 2 drift pairs, 14 tables, a
+  test of the composite key, since the generic `NOT NULL` tests skip key columns);
+  `test_db_engine.py` "12" → "14".
+- Red: 2 collection errors and the table count; stubbed copies (tables without the
+  conventions, conversions raising `NotImplementedError`, `conftest.py` copied): 11
+  failed (composite key, both drift tests, the 8 conversion tests).
+- 12 mutations caught: the table count, both complete rows, the 9 new `NOT NULL`
+  cases (a column default), both roundtrips, the enum value, the 4 guards (a
+  conversion that repairs, or skips validation with `model_construct`), the
+  dependency roundtrip.
+- `tables.py` 213 → 247 lines, `convert/__init__.py` 98 → 108, `convert/tasks.py`
+  0 → 98; `test_db_tables.py` 269 → 318, `test_db_convert_tasks.py` 0 → 179; 822
+  tests; lint, typecheck green.
+
+**Stopped at:** step 5 block 3 done (`cac0a37`). Next: block 4 (schema version guard,
+ADR 0014).
 
 ---
 
@@ -2136,10 +2165,11 @@ Branch: `feat/task-entity` — full `/feature` workflow
     write (step 4.2 walkthrough, F22 / Q6)
 - [x] 5.2 (✅ `8c8ad69`; ADR 0004 amended, `011fd28`) ADR 0011
 - [x] 5.3 (✅ `5e8fb4a`, `004186d`) Feature Brief + Implementation Plan
-- [ ] 5.4 (blocks 1 ✅ `4fc8dc5`, 2a ✅ `2ab8cf3`, 2b ✅ `adc60be`) TDD (plan blocks
-  1–4): `Task` Pydantic model + SQLModel table + convert functions + tests;
-  `AgentSpec` reasoning-tier field (step 5.1b) + table column + convert functions +
-  tests; task links, `AgentState` without task field, schema version guard (ADR 0014)
+- [ ] 5.4 (blocks 1 ✅ `4fc8dc5`, 2a ✅ `2ab8cf3`, 2b ✅ `adc60be`, 3 ✅ `cac0a37`)
+  TDD (plan blocks 1–4): `Task` Pydantic model + SQLModel table + convert functions +
+  tests; `AgentSpec` reasoning-tier field (step 5.1b) + table column + convert
+  functions + tests; task links, `AgentState` without task field, schema version
+  guard (ADR 0014)
 - [ ] 5.5 Update ARCHITECTURE §3, §5 (agent loop step 4) and §8 (router inputs); §1
   and README trees (`tasks/`)
 - [ ] 5.6 Spec review + code review, fixes
