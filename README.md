@@ -114,10 +114,11 @@ adjents/
 │   │   ├── llm/           # LLM client abstractions
 │   │   ├── memory/        # Per-agent Chroma store + global knowledge base
 │   │   ├── messaging/     # Async typed message bus
-│   │   ├── projects/      # Project and task management (v0.2)
+│   │   ├── projects/      # Projects (v0.2)
 │   │   ├── prompts/       # All prompts as .md files (agent/, coo/, generator/)
 │   │   ├── router/        # LLM routing (local vs cloud)
-│   │   └── scheduler/     # asyncio task runner + pause/resume
+│   │   ├── scheduler/     # asyncio task runner + pause/resume
+│   │   └── tasks/         # Per-agent task queue: Task, TaskDependency
 │   ├── scripts/           # Manual smoke tests (require API keys, not run by CI)
 │   └── tests/             # pytest test suite
 ├── frontend/
