@@ -1,7 +1,7 @@
 """Tests for db.convert.tasks: Task and TaskDependency ↔ SQLModel table roundtrips."""
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from pydantic import ValidationError
@@ -90,6 +90,23 @@ async def test_task_roundtrip(
 ) -> None:
     task = factory()
     assert await _store_and_reload_task(async_session, task) == task
+
+
+async def test_task_dates_keep_their_utc_offset(async_session: AsyncSession) -> None:
+    """Stored as ISO text with the offset (`db/tables.py`). `==` on aware datetimes
+    compares instants, so the roundtrip test alone would miss a lost offset."""
+    plus_two = timezone(timedelta(hours=2))
+    task = Task.model_validate(
+        {
+            **make_done_task().model_dump(),
+            "created_at": datetime(2026, 12, 1, 9, 0, tzinfo=plus_two),
+            "deadline": datetime(2026, 12, 5, 18, 0, tzinfo=plus_two),
+        }
+    )
+    restored = await _store_and_reload_task(async_session, task)
+    assert restored.created_at.isoformat() == "2026-12-01T09:00:00+02:00"
+    assert restored.deadline is not None
+    assert restored.deadline.isoformat() == "2026-12-05T18:00:00+02:00"
 
 
 async def test_task_status_is_stored_as_its_value(async_session: AsyncSession) -> None:

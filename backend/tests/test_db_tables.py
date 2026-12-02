@@ -345,5 +345,7 @@ def test_schema_version_changes_with_the_table_definitions() -> None:
     """An outdated database is refused only if the version moves with the DDL."""
     assert (SCHEMA_VERSION, _ddl_fingerprint()) == _PINNED_SCHEMA, (
         "The table definitions changed: bump SCHEMA_VERSION in db/tables.py "
-        "(ADR 0014) and update _PINNED_SCHEMA with the new version and hash."
+        "(ADR 0014) and update _PINNED_SCHEMA with the new version and hash. If "
+        "only the rendering of the DDL changed (a SQLAlchemy or SQLModel upgrade) "
+        "and no table did, update the hash alone: existing databases still match."
     )
