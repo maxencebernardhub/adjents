@@ -53,21 +53,37 @@ def make_task_dependency() -> TaskDependency:
 
 
 def _validate_task(**overrides: object) -> Task:
-    """Build a Task through validation (`model_copy(update=...)` skips it)."""
-    return Task.model_validate({**make_task().model_dump(), **overrides})
+    """Build a Task through validation (`model_copy(update=...)` skips it), with
+    content the error messages must never quote."""
+    return Task.model_validate(
+        {
+            **make_task().model_dump(),
+            "title": f"{_SECRET} title",
+            "description": f"{_SECRET} description",
+            **overrides,
+        }
+    )
 
 
 def _error_fields(exc_info: pytest.ExceptionInfo[ValidationError]) -> set[object]:
     return {error["loc"][0] for error in exc_info.value.errors()}
 
 
+# Content the model-check messages must never quote: a constant message is what keeps
+# `hide_input_in_errors` effective for an error raised in a validator.
+_SECRET = "SECRET-INPUT"
+
+
 def _assert_model_error(
     exc_info: pytest.ExceptionInfo[ValidationError], mentions: str
 ) -> None:
-    """One error, located at the model (a rule across fields), naming the rule."""
+    """One error, located at the model (a rule across fields), naming the rule and
+    quoting no input: no sentinel, and no date (every input date is in 2026)."""
     errors = exc_info.value.errors()
     assert [(error["loc"], error["type"]) for error in errors] == [((), "value_error")]
     assert mentions in errors[0]["msg"]
+    assert _SECRET not in str(exc_info.value)
+    assert "2026" not in str(exc_info.value)
 
 
 # --- TaskStatus ---
@@ -316,7 +332,7 @@ def test_task_rejects_not_before_not_before_deadline(
 
 def test_task_rejects_itself_as_parent() -> None:
     with pytest.raises(ValidationError) as exc_info:
-        _validate_task(parent_task_id=make_task().id)
+        _validate_task(id=f"{_SECRET}-id", parent_task_id=f"{_SECRET}-id")
     _assert_model_error(exc_info, "own parent")
 
 
@@ -417,7 +433,7 @@ def test_task_dependency_valid() -> None:
 
 def test_task_dependency_rejects_itself() -> None:
     with pytest.raises(ValidationError) as exc_info:
-        TaskDependency(task_id="task-001", depends_on_task_id="task-001")
+        TaskDependency(task_id=f"{_SECRET}-id", depends_on_task_id=f"{_SECRET}-id")
     _assert_model_error(exc_info, "depend on itself")
 
 
