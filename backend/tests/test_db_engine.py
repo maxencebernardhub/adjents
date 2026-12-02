@@ -140,7 +140,7 @@ def test_create_db_and_tables_registers_tables_by_itself() -> None:
     )
     result = _run_python(code)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "12"
+    assert result.stdout.strip() == "14"
 
 
 async def test_create_db_and_tables_creates_missing_parent_directories(

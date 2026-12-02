@@ -22,10 +22,10 @@ team setup and reconfiguration build some rows directly. Importing this module
 registers every table in `SQLModel.metadata`, which `create_all` needs; `db/engine.py`
 imports it.
 
-Entry points: the 12 `*Table` classes.
+Entry points: the 14 `*Table` classes.
 
 Related ADRs: 0002 (domain models vs tables), 0003 (async SQLite sessions), 0004
-(BlockingQuestion).
+(BlockingQuestion), 0011 (tasks and their dependencies).
 """
 
 from sqlmodel import Field, SQLModel
@@ -211,3 +211,37 @@ class AgentValidationRecordTable(SQLModel, table=True):
     conversation_ids: str  # JSON: list[str]
     visited_agent_ids: str  # JSON: list[str]
     validated_at: str | None  # ISO 8601
+
+
+class TaskTable(SQLModel, table=True):
+    """Row of `tasks`, mirroring `Task` (`tasks/models.py`)."""
+
+    __tablename__ = "tasks"
+
+    id: str = Field(primary_key=True)
+    agent_id: str
+    requested_by: str
+    parent_task_id: str | None
+    project_id: str | None
+    title: str
+    description: str
+    status: str  # TaskStatus value
+    priority: str  # TaskPriority value
+    rank: int
+    complexity: str  # TaskComplexity value
+    not_before: str | None  # ISO 8601
+    deadline: str | None  # ISO 8601
+    created_at: str  # ISO 8601
+    started_at: str | None  # ISO 8601
+    completed_at: str | None  # ISO 8601
+    outcome: str | None
+
+
+class TaskDependencyTable(SQLModel, table=True):
+    """Row of `task_dependencies`, mirroring `TaskDependency`; the primary key is
+    the pair, so a task can have several prerequisites, each recorded once."""
+
+    __tablename__ = "task_dependencies"
+
+    task_id: str = Field(primary_key=True)
+    depends_on_task_id: str = Field(primary_key=True)

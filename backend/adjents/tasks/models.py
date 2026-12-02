@@ -8,8 +8,8 @@ may have several.
 
 Place in the flow: domain / API layer (ADR 0002) — Pydantic models with no
 database import. No code produces or reads them yet: the agent loop will create
-tasks, change their status and add dependencies (ADR 0011 §7). No persistence table
-exists yet.
+tasks, change their status and add dependencies (ADR 0011 §7). Persistence goes
+through `db/convert/tasks.py` and `db/tables.py` (`tasks`, `task_dependencies`).
 
 Valid-data rules live here, so every writer shares one definition: field
 constraints and model checks define a valid task at one point in time;
