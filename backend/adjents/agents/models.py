@@ -14,8 +14,8 @@ it is defined ahead of the agent loop.
 
 Valid-data rules live here as field constraints and reference constants
 (`VISUAL_CHARACTERS`, `SCHEDULER_INTERVAL_MIN` / `_MAX`, the `VisualCharacter` type,
-the `WorkHours` type, also used by `generator/models.py`), so every writer shares one
-definition.
+the `WorkHours` type, also used by `generator/models.py`, the `ReasoningTier` type),
+so every writer shares one definition.
 
 As in every domain model, datetimes must carry a timezone (`AwareDatetime`), and
 validation errors name the field and the error type, never the input value
@@ -23,15 +23,16 @@ validation errors name the field and the error type, never the input value
 reach exception messages and logs.
 
 Entry points: `AgentSpec`, `AgentState`, `AgentStatus`, `Skill`,
-`BlockingQuestion`, `VisualCharacter`, `WorkHours`, `VISUAL_CHARACTERS`,
-`SCHEDULER_INTERVAL_MIN`, `SCHEDULER_INTERVAL_MAX`.
+`BlockingQuestion`, `ReasoningTier`, `VisualCharacter`, `WorkHours`,
+`VISUAL_CHARACTERS`, `SCHEDULER_INTERVAL_MIN`, `SCHEDULER_INTERVAL_MAX`.
 
-Related ADRs: 0002 (domain models vs tables), 0004 (BlockingQuestion), 0006 (agents
-start paused), 0009 (direct reconfiguration), 0010 (agents are data, not code).
+Related ADRs: 0002 (domain models vs tables), 0004 (BlockingQuestion, amended), 0006
+(agents start paused), 0009 (direct reconfiguration), 0010 (agents are data, not
+code), 0011 (no task field in `AgentState`), 0015 (reasoning tier).
 """
 
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -99,6 +100,22 @@ VisualCharacter = Annotated[
     str,
     AfterValidator(_check_visual_character),
     Field(json_schema_extra={"enum": sorted(VISUAL_CHARACTERS)}),
+]
+
+# A routing input (ADR 0015), on the same scale as `TaskComplexity`: the router reads
+# it as a floor, never as a model name. A `Literal` alias with its description, for
+# the reason given in `tasks/models.py`; a field using it must not add its own.
+ReasoningTier = Annotated[
+    Literal["low", "medium", "high"],
+    Field(
+        description=(
+            "Minimum reasoning level the agent's role requires on any of its tasks, "
+            "set from its role and responsibilities, not from its level in the "
+            "hierarchy: low for routine, well-defined work; medium for work that "
+            "needs several steps or some judgment; high for roles whose decisions "
+            "need open-ended analysis or carry significant consequences."
+        )
+    ),
 ]
 
 
@@ -178,6 +195,8 @@ class AgentSpec(BaseModel):
         responsibilities: One responsibility per item.
         skill_ids: Ids of the agent's `Skill` records.
         escalation_rules: When the agent must escalate, one rule per item.
+        reasoning_tier: `ReasoningTier`, the minimum reasoning level the role
+            requires; a routing input, not a model choice (ADR 0015).
         scheduler_interval_seconds: Interval between autonomous wake-ups, from
             `SCHEDULER_INTERVAL_MIN` to `SCHEDULER_INTERVAL_MAX` inclusive.
         work_hours: Daily active window (`WorkHours`), e.g. "09:00-18:00"; None =
@@ -199,6 +218,7 @@ class AgentSpec(BaseModel):
     responsibilities: list[str]
     skill_ids: list[str]
     escalation_rules: list[str]
+    reasoning_tier: ReasoningTier
     scheduler_interval_seconds: Annotated[
         int, Field(ge=SCHEDULER_INTERVAL_MIN, le=SCHEDULER_INTERVAL_MAX)
     ]
@@ -215,10 +235,12 @@ class AgentState(BaseModel):
     state is meant to change many times per minute and be broadcast to the frontend
     on every change, while the spec rarely changes.
 
+    No task field: the agent's current task is its `IN_PROGRESS` `Task` (ADR 0011),
+    so the state cannot disagree with the task's status.
+
     Attributes:
         agent_id: Id of the agent; also the table's primary key.
         status: Current `AgentStatus`.
-        current_task_summary: Short description of the current task, if any.
         meeting_with: Agent ids of the other participants when in a meeting.
         updated_at: Time of the last change.
     """
@@ -227,7 +249,6 @@ class AgentState(BaseModel):
 
     agent_id: str
     status: AgentStatus
-    current_task_summary: str | None
     meeting_with: list[str]
     updated_at: AwareDatetime
 
@@ -246,6 +267,8 @@ class BlockingQuestion(BaseModel):
     Attributes:
         id: UUID; the `question_id` of the WebSocket protocol.
         agent_id: Id of the agent that asked.
+        task_id: The `Task` the question blocks; None when it arises outside a
+            task (ADR 0004 amendment).
         question: The question shown to the user.
         context: Why the agent needs this decision, if given.
         answered: Whether the user has answered.
@@ -258,6 +281,7 @@ class BlockingQuestion(BaseModel):
 
     id: str
     agent_id: str
+    task_id: str | None
     question: str
     context: str | None
     answered: bool

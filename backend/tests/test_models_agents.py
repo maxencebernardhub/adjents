@@ -14,6 +14,7 @@ from adjents.agents.models import (
     AgentState,
     AgentStatus,
     BlockingQuestion,
+    ReasoningTier,
     Skill,
     VisualCharacter,
     WorkHours,
@@ -43,6 +44,7 @@ def make_agent_spec() -> AgentSpec:
         responsibilities=["Invoicing", "Cash flow monitoring"],
         skill_ids=["skill-001"],
         escalation_rules=["Escalate if invoice overdue > 30 days"],
+        reasoning_tier="high",
         scheduler_interval_seconds=900,
         work_hours="09:00-18:00",
         is_paused=False,
@@ -55,7 +57,6 @@ def make_agent_state() -> AgentState:
     return AgentState(
         agent_id="agent-001",
         status=AgentStatus.WORKING,
-        current_task_summary="Drafting Q1 invoice batch.",
         meeting_with=["agent-002"],
         updated_at=datetime(2026, 5, 20, tzinfo=UTC),
     )
@@ -66,6 +67,7 @@ def make_blocking_question() -> BlockingQuestion:
     return BlockingQuestion(
         id="bq-001",
         agent_id="agent-001",
+        task_id="task-001",
         question="Confirm budget increase for Q3 campaign?",
         context="Current budget is $300.",
         answered=True,
@@ -127,6 +129,7 @@ def test_agent_spec_coo_no_parent_no_domain() -> None:
         responsibilities=["Coordinate all N-1 leads"],
         skill_ids=[],
         escalation_rules=[],
+        reasoning_tier="medium",
         scheduler_interval_seconds=300,
         work_hours=None,
         is_paused=False,
@@ -251,6 +254,45 @@ def test_visual_character_enum_survives_the_structured_output_transform() -> Non
     assert schema["properties"]["visual_character"]["enum"] == sorted(VISUAL_CHARACTERS)
 
 
+@pytest.mark.parametrize("tier", ["low", "medium", "high"])
+def test_agent_spec_accepts_every_reasoning_tier(tier: str) -> None:
+    assert _validate_spec(reasoning_tier=tier).reasoning_tier == tier
+
+
+@pytest.mark.parametrize("tier", ["extreme", "Medium", "normal", "", None])
+def test_agent_spec_rejects_unknown_reasoning_tier(tier: str | None) -> None:
+    """A floor on the abstract scale (ADR 0015), never a model name; required, not
+    nullable."""
+    with pytest.raises(ValidationError) as exc_info:
+        _validate_spec(reasoning_tier=tier)
+    assert _error_fields(exc_info) == {"reasoning_tier"}
+
+
+def _expected_reasoning_tier_schema() -> dict[str, object]:
+    description = TypeAdapter(ReasoningTier).json_schema()["description"]
+    assert isinstance(description, str) and description
+    return {
+        "type": "string",
+        "enum": ["low", "medium", "high"],
+        "description": description,
+        "title": "Reasoning Tier",
+    }
+
+
+def test_agent_spec_schema_inlines_the_tier_enum_with_the_alias_description() -> None:
+    """An inline `enum`, not a `$ref`; the alias description reaches the field (a
+    description on the field itself would replace it)."""
+    schema = AgentSpec.model_json_schema()["properties"]["reasoning_tier"]
+    assert schema == _expected_reasoning_tier_schema()
+
+
+def test_reasoning_tier_schema_survives_the_structured_output_transform() -> None:
+    """The Generator produces the tier (step 7.3): generation is constrained to the
+    three values and the model reads what they mean."""
+    schema = anthropic.transform_schema(AgentSpec)["properties"]["reasoning_tier"]
+    assert schema == _expected_reasoning_tier_schema()
+
+
 def test_agent_spec_accepts_overnight_work_hours() -> None:
     assert _validate_spec(work_hours="22:00-02:00").work_hours == "22:00-02:00"
 
@@ -308,30 +350,27 @@ def test_agent_state_valid() -> None:
     state = AgentState(
         agent_id="agent-001",
         status=AgentStatus.WORKING,
-        current_task_summary="Drafting Q1 invoice batch.",
         meeting_with=[],
         updated_at=datetime(2026, 5, 20, tzinfo=UTC),
     )
     assert state.status == AgentStatus.WORKING
-    assert state.current_task_summary is not None
 
 
-def test_agent_state_no_task_summary() -> None:
-    state = AgentState(
-        agent_id="agent-001",
-        status=AgentStatus.IDLE,
-        current_task_summary=None,
-        meeting_with=[],
-        updated_at=datetime(2026, 5, 20, tzinfo=UTC),
-    )
-    assert state.current_task_summary is None
+def test_agent_state_has_no_task_field() -> None:
+    """The current task is the agent's `IN_PROGRESS` task (ADR 0011 §5): no second
+    source in the state."""
+    assert set(AgentState.model_fields) == {
+        "agent_id",
+        "status",
+        "meeting_with",
+        "updated_at",
+    }
 
 
 def test_agent_state_in_meeting() -> None:
     state = AgentState(
         agent_id="agent-001",
         status=AgentStatus.IN_MEETING_1ON1,
-        current_task_summary=None,
         meeting_with=["agent-002"],
         updated_at=datetime(2026, 5, 20, tzinfo=UTC),
     )
@@ -343,7 +382,6 @@ def test_agent_state_invalid_status() -> None:
         AgentState(
             agent_id="agent-001",
             status="flying",  # type: ignore[arg-type]
-            current_task_summary=None,
             meeting_with=[],
             updated_at=datetime(2026, 5, 20, tzinfo=UTC),
         )
@@ -354,7 +392,6 @@ def test_agent_state_serialisation_roundtrip() -> None:
     state = AgentState(
         agent_id="agent-001",
         status=AgentStatus.PAUSED,
-        current_task_summary=None,
         meeting_with=[],
         updated_at=datetime(2026, 5, 20, tzinfo=UTC),
     )
@@ -370,6 +407,7 @@ def test_blocking_question_valid() -> None:
     bq = BlockingQuestion(
         id="bq-001",
         agent_id="agent-001",
+        task_id="task-001",
         question="Should I send the overdue invoice reminder to Acme Corp?",
         context="Invoice #42 is 15 days overdue. Escalation threshold is 14 days.",
         answered=False,
@@ -378,6 +416,7 @@ def test_blocking_question_valid() -> None:
         answered_at=None,
     )
     assert bq.id == "bq-001"
+    assert bq.task_id == "task-001"
     assert bq.answered is False
     assert bq.answer is None
     assert bq.answered_at is None
@@ -387,6 +426,7 @@ def test_blocking_question_answered_state() -> None:
     bq = BlockingQuestion(
         id="bq-002",
         agent_id="agent-001",
+        task_id=None,
         question="Confirm budget increase for Q3 campaign?",
         context=None,
         answered=True,
@@ -403,6 +443,7 @@ def test_blocking_question_no_context() -> None:
     bq = BlockingQuestion(
         id="bq-003",
         agent_id="agent-002",
+        task_id=None,
         question="Proceed with vendor switch?",
         context=None,
         answered=False,
@@ -413,10 +454,18 @@ def test_blocking_question_no_context() -> None:
     assert bq.context is None
 
 
+def test_blocking_question_outside_a_task() -> None:
+    """None when the question arises outside a task, e.g. while the agent reviews its
+    objectives at a scheduled wake-up (ADR 0004 amendment)."""
+    data = {**make_blocking_question().model_dump(), "task_id": None}
+    assert BlockingQuestion.model_validate(data).task_id is None
+
+
 def test_blocking_question_serialisation_roundtrip() -> None:
     bq = BlockingQuestion(
         id="bq-001",
         agent_id="agent-001",
+        task_id="task-002",
         question="Approve the new pricing tier?",
         context="Current tier expires end of month.",
         answered=False,
@@ -492,11 +541,11 @@ _DATETIME_FIELDS = [
     (make_blocking_question, "created_at"),
     (make_blocking_question, "answered_at"),
 ]
-# A free-text field per model, where user or LLM content lands.
+# A free-text field per model, where user or LLM content lands. `AgentState` has
+# none.
 _CONTENT_FIELDS = [
     (make_skill, "description"),
     (make_agent_spec, "role_description"),
-    (make_agent_state, "current_task_summary"),
     (make_blocking_question, "question"),
 ]
 

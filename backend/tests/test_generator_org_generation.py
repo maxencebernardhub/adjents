@@ -501,6 +501,25 @@ async def test_generate_all_specs_are_paused(
     assert all(r.is_paused for r in rows)
 
 
+async def test_generate_gives_every_agent_the_interim_reasoning_tier(
+    async_session: object,
+    business_context: BusinessContext,
+    mock_prompt_loader: MagicMock,
+) -> None:
+    """Until the Generator assigns the tier from the role (step 7.3), every agent
+    gets "medium" (ADR 0015 §3), in the result and in the DB."""
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    session = async_session
+    assert isinstance(session, AsyncSession)
+    client = _make_client(_VALID_LLM_RESPONSE)
+    gen = GeneratorOrgGeneration(client, mock_prompt_loader, session)
+    result = await gen.generate(business_context)
+    rows = (await session.exec(select(AgentSpecTable))).all()
+    assert [agent.reasoning_tier for agent in result.agents] == ["medium", "medium"]
+    assert [row.reasoning_tier for row in rows] == ["medium", "medium"]
+
+
 async def test_generate_coo_has_no_parent_id(
     async_session: object,
     business_context: BusinessContext,

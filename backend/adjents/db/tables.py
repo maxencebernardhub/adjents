@@ -22,13 +22,22 @@ team setup and reconfiguration build some rows directly. Importing this module
 registers every table in `SQLModel.metadata`, which `create_all` needs; `db/engine.py`
 imports it.
 
-Entry points: the 12 `*Table` classes.
+`SCHEMA_VERSION` numbers these table definitions: `db/engine.py` writes it into a
+new database and refuses an existing database that holds another version, since
+v0.1 has no migration (ADR 0014). Any change to a table must bump it; a test
+fingerprinting the DDL fails until it is.
+
+Entry points: the 14 `*Table` classes, `SCHEMA_VERSION`.
 
 Related ADRs: 0002 (domain models vs tables), 0003 (async SQLite sessions), 0004
-(BlockingQuestion).
+(BlockingQuestion), 0011 (tasks and their dependencies), 0014 (schema version).
 """
 
 from sqlmodel import Field, SQLModel
+
+# Stored in SQLite's `PRAGMA user_version` (0 = a database created before the
+# guard). 1 = the schema of step 5.
+SCHEMA_VERSION = 1
 
 
 class AgentSpecTable(SQLModel, table=True):
@@ -45,6 +54,7 @@ class AgentSpecTable(SQLModel, table=True):
     responsibilities: str  # JSON: list[str]
     skill_ids: str  # JSON: list[str]
     escalation_rules: str  # JSON: list[str]
+    reasoning_tier: str  # ReasoningTier value
     scheduler_interval_seconds: int
     work_hours: str | None
     is_paused: bool
@@ -59,7 +69,6 @@ class AgentStateTable(SQLModel, table=True):
 
     agent_id: str = Field(primary_key=True)
     status: str  # AgentStatus value
-    current_task_summary: str | None
     meeting_with: str  # JSON: list[str]
     updated_at: str  # ISO 8601
 
@@ -122,6 +131,7 @@ class DeliverableTable(SQLModel, table=True):
     id: str = Field(primary_key=True)
     agent_id: str
     project_id: str | None
+    task_id: str | None
     title: str
     file_path: str
     created_at: str  # ISO 8601
@@ -150,6 +160,7 @@ class BlockingQuestionTable(SQLModel, table=True):
 
     id: str = Field(primary_key=True)
     agent_id: str
+    task_id: str | None
     question: str
     context: str | None
     answered: bool
@@ -209,3 +220,37 @@ class AgentValidationRecordTable(SQLModel, table=True):
     conversation_ids: str  # JSON: list[str]
     visited_agent_ids: str  # JSON: list[str]
     validated_at: str | None  # ISO 8601
+
+
+class TaskTable(SQLModel, table=True):
+    """Row of `tasks`, mirroring `Task` (`tasks/models.py`)."""
+
+    __tablename__ = "tasks"
+
+    id: str = Field(primary_key=True)
+    agent_id: str
+    requested_by: str
+    parent_task_id: str | None
+    project_id: str | None
+    title: str
+    description: str
+    status: str  # TaskStatus value
+    priority: str  # TaskPriority value
+    rank: int
+    complexity: str  # TaskComplexity value
+    not_before: str | None  # ISO 8601
+    deadline: str | None  # ISO 8601
+    created_at: str  # ISO 8601
+    started_at: str | None  # ISO 8601
+    completed_at: str | None  # ISO 8601
+    outcome: str | None
+
+
+class TaskDependencyTable(SQLModel, table=True):
+    """Row of `task_dependencies`, mirroring `TaskDependency`; the primary key is
+    the pair, so a task can have several prerequisites, each recorded once."""
+
+    __tablename__ = "task_dependencies"
+
+    task_id: str = Field(primary_key=True)
+    depends_on_task_id: str = Field(primary_key=True)

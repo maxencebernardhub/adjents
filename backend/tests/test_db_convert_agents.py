@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -45,6 +46,7 @@ async def test_agent_spec_roundtrip(async_session: AsyncSession) -> None:
         responsibilities=["Invoicing", "Cash flow monitoring"],
         skill_ids=["skill-001", "skill-002"],
         escalation_rules=["Escalate if overdue > 30 days"],
+        reasoning_tier="high",
         scheduler_interval_seconds=900,
         work_hours="09:00-18:00",
         is_paused=False,
@@ -74,6 +76,7 @@ async def test_agent_spec_nullable_fields_roundtrip(
         responsibilities=[],
         skill_ids=[],
         escalation_rules=[],
+        reasoning_tier="low",
         scheduler_interval_seconds=300,
         work_hours=None,
         is_paused=False,
@@ -99,7 +102,6 @@ async def test_agent_state_roundtrip(async_session: AsyncSession) -> None:
     state = AgentState(
         agent_id="agent-001",
         status=AgentStatus.WORKING,
-        current_task_summary="Drafting Q1 invoices.",
         meeting_with=[],
         updated_at=datetime(2026, 5, 20, 10, 0, tzinfo=UTC),
     )
@@ -119,7 +121,6 @@ async def test_agent_state_meeting_with_roundtrip(async_session: AsyncSession) -
     state = AgentState(
         agent_id="agent-002",
         status=AgentStatus.IN_MEETING_1ON1,
-        current_task_summary=None,
         meeting_with=["agent-001", "agent-003"],
         updated_at=datetime(2026, 5, 20, 14, 0, tzinfo=UTC),
     )
@@ -197,7 +198,6 @@ async def test_agent_state_from_table_rejects_unknown_status_stored_in_sqlite(
     state = AgentState(
         agent_id="agent-001",
         status=AgentStatus.PAUSED,
-        current_task_summary=None,
         meeting_with=[],
         updated_at=datetime(2026, 5, 20, 10, 0, tzinfo=UTC),
     )
@@ -214,6 +214,43 @@ async def test_agent_state_from_table_rejects_unknown_status_stored_in_sqlite(
         agent_state_from_table(stored)
 
 
+async def test_agent_spec_from_table_rejects_unknown_reasoning_tier_stored_in_sqlite(
+    async_session: AsyncSession,
+) -> None:
+    """The column is plain text: the domain model, not the conversion, rejects a
+    value outside the three tiers (and keeps it out of the message)."""
+    spec = AgentSpec(
+        id="agent-001",
+        name="Finance Lead",
+        level=1,
+        parent_id="agent-000",
+        domain="Finance",
+        role_description="Manages all financial operations.",
+        responsibilities=[],
+        skill_ids=[],
+        escalation_rules=[],
+        reasoning_tier="medium",
+        scheduler_interval_seconds=900,
+        work_hours=None,
+        is_paused=True,
+        visual_character="character_analyst",
+        created_at=datetime(2026, 5, 20, tzinfo=UTC),
+    )
+    async_session.add(agent_spec_to_table(spec))
+    await async_session.commit()
+    await _corrupt(async_session, "UPDATE agent_specs SET reasoning_tier = 'extreme'")
+
+    stored = await async_session.get(AgentSpecTable, spec.id, populate_existing=True)
+    assert stored is not None
+    with pytest.raises(ValidationError) as exc_info:
+        agent_spec_from_table(stored)
+    errors = exc_info.value.errors()
+    assert [(error["loc"], error["type"]) for error in errors] == [
+        (("reasoning_tier",), "literal_error")
+    ]
+    assert "extreme" not in str(exc_info.value)
+
+
 # --- BlockingQuestion ---
 
 
@@ -221,6 +258,7 @@ async def test_blocking_question_roundtrip(async_session: AsyncSession) -> None:
     bq = BlockingQuestion(
         id="bq-001",
         agent_id="agent-001",
+        task_id="task-001",
         question="Send overdue reminder to Acme Corp?",
         context="Invoice #42 is 15 days overdue.",
         answered=False,
@@ -246,6 +284,7 @@ async def test_blocking_question_answered_roundtrip(
     bq = BlockingQuestion(
         id="bq-002",
         agent_id="agent-001",
+        task_id=None,
         question="Approve Q3 budget?",
         context=None,
         answered=True,
@@ -262,5 +301,7 @@ async def test_blocking_question_answered_roundtrip(
     )
     assert stored is not None
     restored = blocking_question_from_table(stored)
+    assert restored == bq
     assert restored.answered is True
     assert restored.answered_at == bq.answered_at
+    assert restored.task_id is None

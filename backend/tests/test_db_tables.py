@@ -1,17 +1,21 @@
-"""Tests for db.tables: the 12 tables, their schema against the domain, constraints."""
+"""Tests for db.tables: the 14 tables, their schema against the domain, constraints."""
 
+import hashlib
 import types
 from typing import Any, Union, get_args, get_origin
 
 import pytest
 from pydantic import BaseModel
 from sqlalchemy import inspect
+from sqlalchemy.dialects import sqlite
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.schema import CreateTable
 from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from adjents.agents.models import AgentSpec, AgentState, BlockingQuestion, Skill
 from adjents.db.tables import (
+    SCHEMA_VERSION,
     AgentSpecTable,
     AgentStateTable,
     AgentValidationRecordTable,
@@ -23,6 +27,8 @@ from adjents.db.tables import (
     MessageTable,
     ProjectTable,
     SkillTable,
+    TaskDependencyTable,
+    TaskTable,
     ValidationSessionTable,
 )
 from adjents.deliverables.models import Deliverable
@@ -31,6 +37,7 @@ from adjents.generator.team_setup import AgentValidationRecord, ValidationSessio
 from adjents.memory.models import Memory
 from adjents.messaging.models import Conversation, Message
 from adjents.projects.models import Project
+from adjents.tasks.models import Task, TaskDependency
 
 _NOW = "2026-05-20T10:00:00+00:00"
 
@@ -46,6 +53,7 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
         "responsibilities": '["Invoicing"]',
         "skill_ids": '["skill-001"]',
         "escalation_rules": "[]",
+        "reasoning_tier": "medium",
         "scheduler_interval_seconds": 900,
         "work_hours": "09:00-18:00",
         "is_paused": True,
@@ -55,7 +63,6 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
     AgentStateTable: {
         "agent_id": "agent-001",
         "status": "paused",
-        "current_task_summary": None,
         "meeting_with": "[]",
         "updated_at": _NOW,
     },
@@ -93,6 +100,7 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
         "id": "del-001",
         "agent_id": "agent-001",
         "project_id": None,
+        "task_id": None,
         "title": "Daily ops note",
         "file_path": "agent-001/2026-05-20_daily-ops.md",
         "created_at": _NOW,
@@ -111,6 +119,7 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
     BlockingQuestionTable: {
         "id": "bq-001",
         "agent_id": "agent-001",
+        "task_id": "task-001",
         "question": "Approve the Q3 budget?",
         "context": None,
         "answered": False,
@@ -156,6 +165,29 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
         "visited_agent_ids": "[]",
         "validated_at": None,
     },
+    TaskTable: {
+        "id": "task-001",
+        "agent_id": "agent-001",
+        "requested_by": "user",
+        "parent_task_id": None,
+        "project_id": None,
+        "title": "Draft the Q1 invoice batch",
+        "description": "Prepare one invoice per client billed in Q1.",
+        "status": "queued",
+        "priority": "normal",
+        "rank": 0,
+        "complexity": "medium",
+        "not_before": None,
+        "deadline": None,
+        "created_at": _NOW,
+        "started_at": None,
+        "completed_at": None,
+        "outcome": None,
+    },
+    TaskDependencyTable: {
+        "task_id": "task-002",
+        "depends_on_task_id": "task-001",
+    },
 }
 
 # Domain model mirrored by each table, and the field names that differ.
@@ -172,6 +204,8 @@ _MIRRORS: list[tuple[type[BaseModel], type[SQLModel], dict[str, str]]] = [
     (BusinessContext, BusinessContextTable, {}),
     (ValidationSession, ValidationSessionTable, {}),
     (AgentValidationRecord, AgentValidationRecordTable, {}),
+    (Task, TaskTable, {}),
+    (TaskDependency, TaskDependencyTable, {}),
 ]
 
 
@@ -197,7 +231,7 @@ def _is_nullable(annotation: Any) -> bool:
 
 
 async def test_all_tables_exist(async_session: AsyncSession) -> None:
-    """`create_all` creates exactly the 12 tables, one per domain model."""
+    """`create_all` creates exactly the 14 tables, one per domain model."""
     conn = await async_session.connection()
     names = await conn.run_sync(lambda sync: inspect(sync).get_table_names())
     assert set(names) == {
@@ -213,7 +247,28 @@ async def test_all_tables_exist(async_session: AsyncSession) -> None:
         "business_contexts",
         "validation_sessions",
         "agent_validation_records",
+        "tasks",
+        "task_dependencies",
     }
+
+
+async def test_task_dependencies_are_keyed_by_the_pair(
+    async_session: AsyncSession,
+) -> None:
+    """A task may have several prerequisites; the same pair twice is refused. The
+    generic `NOT NULL` tests skip key columns: both are checked here."""
+    columns = TaskDependencyTable.__table__.columns  # type: ignore[attr-defined]
+    assert [c.name for c in columns if c.primary_key] == [
+        "task_id",
+        "depends_on_task_id",
+    ]
+    assert not any(c.nullable for c in columns)
+    async_session.add(TaskDependencyTable(task_id="A", depends_on_task_id="B"))
+    async_session.add(TaskDependencyTable(task_id="A", depends_on_task_id="C"))
+    await async_session.commit()
+    async_session.add(TaskDependencyTable(task_id="A", depends_on_task_id="B"))
+    with pytest.raises(IntegrityError, match="UNIQUE"):
+        await async_session.commit()
 
 
 # --- Schema drift (ADR 0002) ---
@@ -265,3 +320,32 @@ async def test_omitted_required_column_fails_at_commit(
     async_session.add(table(**values))
     with pytest.raises(IntegrityError, match="NOT NULL"):
         await async_session.commit()
+
+
+# --- Schema version (ADR 0014) ---
+
+# The schema version and the sha256 of the table definitions it numbers. A table
+# change fails the test below until SCHEMA_VERSION is bumped and this pair updated.
+_PINNED_SCHEMA = (
+    1,
+    "f9f738ddf4f3ea1bc80ccc7e54976df4165d234eb3eef7d1d19f55256551fdd4",
+)
+
+
+def _ddl_fingerprint() -> str:
+    """sha256 of the sorted `CREATE TABLE` statements, compiled for SQLite."""
+    statements = sorted(
+        str(CreateTable(table).compile(dialect=sqlite.dialect())).strip()
+        for table in SQLModel.metadata.sorted_tables
+    )
+    return hashlib.sha256("\n".join(statements).encode()).hexdigest()
+
+
+def test_schema_version_changes_with_the_table_definitions() -> None:
+    """An outdated database is refused only if the version moves with the DDL."""
+    assert (SCHEMA_VERSION, _ddl_fingerprint()) == _PINNED_SCHEMA, (
+        "The table definitions changed: bump SCHEMA_VERSION in db/tables.py "
+        "(ADR 0014) and update _PINNED_SCHEMA with the new version and hash. If "
+        "only the rendering of the DDL changed (a SQLAlchemy or SQLModel upgrade) "
+        "and no table did, update the hash alone: existing databases still match."
+    )

@@ -4,21 +4,25 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
-from sqlalchemy import inspect
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy import inspect, make_url
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from adjents.db import engine as engine_module
 from adjents.db.engine import (
+    ForeignDatabaseError,
+    SchemaVersionError,
     _async_url,
     create_db_and_tables,
     get_session,
     make_engine,
     make_session_factory,
 )
-from adjents.db.tables import SkillTable
+from adjents.db.tables import SCHEMA_VERSION, SkillTable
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_DB = _REPO_ROOT / "data" / "adjents.db"
@@ -140,7 +144,7 @@ def test_create_db_and_tables_registers_tables_by_itself() -> None:
     )
     result = _run_python(code)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "12"
+    assert result.stdout.strip() == "14"
 
 
 async def test_create_db_and_tables_creates_missing_parent_directories(
@@ -211,3 +215,195 @@ async def test_get_session_yields_a_session_bound_to_the_factory_engine() -> Non
     assert session.bind is engine
     await sessions.aclose()
     await engine.dispose()
+
+
+# --- Schema version guard (ADR 0014) ---
+
+_ALL_TABLES = 14
+
+
+async def _version_and_tables(engine: AsyncEngine) -> tuple[int, set[str]]:
+    async with engine.connect() as conn:
+        version = (await conn.exec_driver_sql("PRAGMA user_version")).scalar_one()
+        return int(version), await _table_names(conn)
+
+
+async def _execute(engine: AsyncEngine, statement: str) -> None:
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(statement)
+
+
+def _file_engine(tmp_path: Path) -> AsyncEngine:
+    return make_engine(f"sqlite+aiosqlite:///{tmp_path / 'adjents.db'}")
+
+
+async def test_create_db_and_tables_writes_the_version_into_a_new_database(
+    tmp_path: Path,
+) -> None:
+    engine = _file_engine(tmp_path)
+    await create_db_and_tables(engine)
+    version, tables = await _version_and_tables(engine)
+    await engine.dispose()
+    assert (version, len(tables)) == (SCHEMA_VERSION, _ALL_TABLES)
+
+
+async def test_create_db_and_tables_writes_the_version_into_an_in_memory_database() -> (
+    None
+):
+    """An in-memory database is always new: the guard writes the version, passes."""
+    engine = make_engine("sqlite+aiosqlite://")
+    await create_db_and_tables(engine)
+    version, tables = await _version_and_tables(engine)
+    await engine.dispose()
+    assert (version, len(tables)) == (SCHEMA_VERSION, _ALL_TABLES)
+
+
+async def test_create_db_and_tables_leaves_a_current_database_unchanged(
+    tmp_path: Path,
+) -> None:
+    """Rows included: a second start must not recreate the tables."""
+    engine = _file_engine(tmp_path)
+    await create_db_and_tables(engine)
+    await _execute(
+        engine,
+        "INSERT INTO skills VALUES ('skill-001', 'Draft', 'Drafts.', '[]', '[]', 0)",
+    )
+    before = await _version_and_tables(engine)
+    await create_db_and_tables(engine)
+    after = await _version_and_tables(engine)
+    async with engine.connect() as conn:
+        rows = (await conn.exec_driver_sql("SELECT id FROM skills")).all()
+    await engine.dispose()
+    assert after == before
+    assert [tuple(row) for row in rows] == [("skill-001",)]
+
+
+async def test_create_db_and_tables_creates_a_missing_table_at_the_current_version(
+    tmp_path: Path,
+) -> None:
+    """Same version: `create_all` creates only the missing tables."""
+    engine = _file_engine(tmp_path)
+    await create_db_and_tables(engine)
+    await _execute(engine, "DROP TABLE tasks")
+    await create_db_and_tables(engine)
+    version, tables = await _version_and_tables(engine)
+    await engine.dispose()
+    assert (version, "tasks" in tables) == (SCHEMA_VERSION, True)
+
+
+async def test_create_db_and_tables_treats_a_version_without_tables_as_new(
+    tmp_path: Path,
+) -> None:
+    """Every table dropped by hand: nothing left to protect."""
+    engine = _file_engine(tmp_path)
+    await _execute(engine, f"PRAGMA user_version = {SCHEMA_VERSION + 4}")
+    await create_db_and_tables(engine)
+    version, tables = await _version_and_tables(engine)
+    await engine.dispose()
+    assert (version, len(tables)) == (SCHEMA_VERSION, _ALL_TABLES)
+
+
+@pytest.mark.parametrize(
+    "found", [0, SCHEMA_VERSION + 1], ids=["before_the_guard", "newer"]
+)
+async def test_create_db_and_tables_refuses_another_version_and_changes_nothing(
+    tmp_path: Path, found: int
+) -> None:
+    """Version 0 is a database created before the guard. A dropped table proves
+    that nothing is created before the refusal."""
+    engine = _file_engine(tmp_path)
+    await create_db_and_tables(engine)
+    await _execute(engine, "DROP TABLE tasks")
+    await _execute(engine, f"PRAGMA user_version = {found}")
+    before = await _version_and_tables(engine)
+
+    with pytest.raises(SchemaVersionError) as exc_info:
+        await create_db_and_tables(engine)
+
+    after = await _version_and_tables(engine)
+    await engine.dispose()
+    assert after == before
+    error = exc_info.value
+    database = str((tmp_path / "adjents.db").resolve())
+    assert (error.found, error.expected, error.database) == (
+        found,
+        SCHEMA_VERSION,
+        database,
+    )
+    message = str(error)
+    assert all(part in message for part in (str(found), str(SCHEMA_VERSION), database))
+
+
+async def test_schema_version_error_names_the_file_by_its_absolute_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative URL depends on the working directory (`make dev` runs from
+    `backend/`): the file to delete is named without ambiguity."""
+    monkeypatch.chdir(tmp_path)
+    engine = make_engine("sqlite+aiosqlite:///rel/adjents.db")
+    await create_db_and_tables(engine)
+    await _execute(engine, "PRAGMA user_version = 0")
+
+    with pytest.raises(SchemaVersionError) as exc_info:
+        await create_db_and_tables(engine)
+
+    await engine.dispose()
+    assert exc_info.value.database == str((tmp_path / "rel" / "adjents.db").resolve())
+
+
+@pytest.mark.parametrize(
+    "found", [0, SCHEMA_VERSION], ids=["no_version", "same_version"]
+)
+async def test_create_db_and_tables_refuses_a_database_without_adjents_tables(
+    tmp_path: Path, found: int
+) -> None:
+    """A `DATABASE_URL` pointing at another application's file: refused whatever its
+    version, nothing written, and no advice to delete it."""
+    engine = _file_engine(tmp_path)
+    await _execute(engine, "CREATE TABLE invoices (id INTEGER PRIMARY KEY)")
+    await _execute(engine, f"PRAGMA user_version = {found}")
+
+    with pytest.raises(ForeignDatabaseError) as exc_info:
+        await create_db_and_tables(engine)
+
+    after = await _version_and_tables(engine)
+    await engine.dispose()
+    assert after == (found, {"invoices"})
+    database = str((tmp_path / "adjents.db").resolve())
+    assert exc_info.value.database == database
+    message = str(exc_info.value)
+    assert database in message
+    assert "DATABASE_URL" in message
+    assert "delete" not in message
+
+
+# --- SQLite only (ADR 0003, 0014) ---
+
+_POSTGRES_URL = "postgresql+asyncpg://user:secret@db.example/adjents"
+
+
+def test_make_engine_refuses_a_non_sqlite_url() -> None:
+    """Without this check the error is `ModuleNotFoundError: asyncpg`, which points
+    to installing a driver rather than to SQLite only."""
+    with pytest.raises(ValueError, match="SQLite") as exc_info:
+        make_engine(_POSTGRES_URL)
+    assert "secret" not in str(exc_info.value)
+
+
+def test_make_engine_refuses_a_non_sqlite_database_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", _POSTGRES_URL)
+    with pytest.raises(ValueError, match="SQLite"):
+        make_engine()
+
+
+async def test_create_db_and_tables_refuses_a_non_sqlite_engine_before_connecting() -> (
+    None
+):
+    """An engine built without `make_engine()`. The stand-in only has a `url`: any
+    connection attempt would raise `AttributeError`, not the expected error."""
+    stand_in = cast(AsyncEngine, SimpleNamespace(url=make_url(_POSTGRES_URL)))
+    with pytest.raises(ValueError, match="SQLite") as exc_info:
+        await create_db_and_tables(stand_in)
+    assert "secret" not in str(exc_info.value)

@@ -11,17 +11,21 @@ yet. Callers import these functions from `adjents.db.convert`.
 Entry points: `agent_spec_*`, `agent_state_*`, `skill_*`, `blocking_question_*`
 (`_to_table()` / `_from_table()`).
 
-Related ADRs: 0002 (domain models vs tables), 0004 (`BlockingQuestion`).
+Related ADRs: 0002 (domain models vs tables), 0004 (`BlockingQuestion`, amended:
+`task_id`), 0011 (no task field in `AgentState`), 0015 (reasoning tier, read back
+with `cast`).
 """
 
 import json
 from datetime import datetime
+from typing import cast
 
 from adjents.agents.models import (
     AgentSpec,
     AgentState,
     AgentStatus,
     BlockingQuestion,
+    ReasoningTier,
     Skill,
 )
 from adjents.db.tables import (
@@ -45,6 +49,7 @@ def agent_spec_to_table(spec: AgentSpec) -> AgentSpecTable:
         responsibilities=json.dumps(spec.responsibilities),
         skill_ids=json.dumps(spec.skill_ids),
         escalation_rules=json.dumps(spec.escalation_rules),
+        reasoning_tier=spec.reasoning_tier,
         scheduler_interval_seconds=spec.scheduler_interval_seconds,
         work_hours=spec.work_hours,
         is_paused=spec.is_paused,
@@ -64,6 +69,10 @@ def agent_spec_from_table(row: AgentSpecTable) -> AgentSpec:
         responsibilities=json.loads(row.responsibilities),
         skill_ids=json.loads(row.skill_ids),
         escalation_rules=json.loads(row.escalation_rules),
+        # The column is plain text (SQLModel cannot map a `Literal`). The cast only
+        # tells mypy the type: `AgentSpec` still validates the value, and an unknown
+        # tier raises a `ValidationError` on `reasoning_tier`.
+        reasoning_tier=cast(ReasoningTier, row.reasoning_tier),
         scheduler_interval_seconds=row.scheduler_interval_seconds,
         work_hours=row.work_hours,
         is_paused=row.is_paused,
@@ -79,7 +88,6 @@ def agent_state_to_table(state: AgentState) -> AgentStateTable:
     return AgentStateTable(
         agent_id=state.agent_id,
         status=str(state.status),
-        current_task_summary=state.current_task_summary,
         meeting_with=json.dumps(state.meeting_with),
         updated_at=state.updated_at.isoformat(),
     )
@@ -89,7 +97,6 @@ def agent_state_from_table(row: AgentStateTable) -> AgentState:
     return AgentState(
         agent_id=row.agent_id,
         status=AgentStatus(row.status),
-        current_task_summary=row.current_task_summary,
         meeting_with=json.loads(row.meeting_with),
         updated_at=datetime.fromisoformat(row.updated_at),
     )
@@ -127,6 +134,7 @@ def blocking_question_to_table(bq: BlockingQuestion) -> BlockingQuestionTable:
     return BlockingQuestionTable(
         id=bq.id,
         agent_id=bq.agent_id,
+        task_id=bq.task_id,
         question=bq.question,
         context=bq.context,
         answered=bq.answered,
@@ -140,6 +148,7 @@ def blocking_question_from_table(row: BlockingQuestionTable) -> BlockingQuestion
     return BlockingQuestion(
         id=row.id,
         agent_id=row.agent_id,
+        task_id=row.task_id,
         question=row.question,
         context=row.context,
         answered=row.answered,
