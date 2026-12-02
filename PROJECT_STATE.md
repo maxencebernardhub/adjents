@@ -18,7 +18,7 @@ the Next steps plan below.
 | Generator Agent — interview | ✅ | ✅ | ✅ | ✅ | — (step 6) | ✅ ¹ | ✅ |
 | Generator Agent — org generation | ✅ | ✅ | ✅ | ✅ | — (step 7) | ✅ ¹ | ✅ |
 | Post-generation team setup (user ↔ agents) | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ (step 8) | ✅ |
-| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ✅ | n/a | ✅ | — | — |
+| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | — |
 | LLM router | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | LLM clients (Ollama, Anthropic, OpenAI, Google) | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | Async message dispatcher | — | — | — | — | — | — | — |
@@ -1906,8 +1906,32 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
   exception is stated in ARCHITECTURE §3 and in the rule of `.claude/CLAUDE.md`.
 - 833 tests; lint, typecheck, markdownlint green; each commit checked alone.
 
-**Stopped at:** step 5 spec review done. Next: code review (`code-reviewer` subagent,
-full prompt shown to the user first).
+### Block 6b — code review (`c8605b9`, `d4e6973`, `d04f658`, `4d1c95c`)
+
+- `code-reviewer` subagent run once, read-only, with a prompt validated by the user
+  (as in 6a, plus the 13 implementation decisions and the spec review findings, not
+  to be repeated). Report: `docs/reviews/2026-12-01-task-entity-code-review.md`.
+- Verdict: approved with minor fixes, no blocking issue; 2 warnings (C1, C2), 7
+  suggestions (C3–C9), 1 unverified point (U1); each verified by the main session
+  (code read, probes on foreign databases, a relative path and `creates_cycle` with
+  and without `seen`): all confirmed.
+- C1: sentinels in `outcome` and every id of the refusal tests (3 surviving mutants
+  now caught). C2 / C3, decided with the user (option B of 3): `ForeignDatabaseError`
+  refuses a database holding no Adjents table whatever its version, writes nothing,
+  never advises deleting; both guard errors give the absolute path (3 tests, red
+  first; ARCHITECTURE §3 updated). Rejected: deferring to the FastAPI app,
+  `PRAGMA application_id` now (routed to the ADR 0014 exit condition).
+- C4: a `+02:00` roundtrip comparing `isoformat()` (2 UTC-normalizing mutations
+  caught). C5: no change, decided with the user (a timing test would be flaky). C6–C8:
+  short ids, one sentinel constant and id helper, the date check's year from the
+  fixtures. C9: unreachable branch removed, file-path logic in `_database_file()`.
+  U1: the fingerprint message covers a rendering-only change after a library upgrade.
+- Routed: `file:` URIs on disk get no parent directory (pre-existing) → Technical
+  debt.
+- `engine.py` 210 → 252 lines; 837 tests; lint, typecheck, markdownlint green; each
+  commit checked alone.
+
+**Stopped at:** step 5 done (5.1–5.6). Next: push and PR, on the user's request only.
 
 ---
 
@@ -2252,7 +2276,8 @@ Branch: `feat/task-entity` — full `/feature` workflow
   version guard (ADR 0014)
 - [x] 5.5 (✅ `21f8133`, `2978bca`) Update ARCHITECTURE §3, §5 (agent loop step 4)
   and §8 (router inputs); §1 and README trees (`tasks/`); §6 `agent_state` task title
-- [ ] 5.6 (spec review ✅ `3447edf`) Spec review + code review, fixes
+- [x] 5.6 (✅ spec review `3447edf`, code review `4d1c95c`) Spec review + code
+  review, fixes
 
 ### Step 6 — Walkthrough: Generator Agent interview
 
@@ -2618,8 +2643,14 @@ Branch: `feat/llm-router` — full `/feature` workflow
 - ADR 0014 exit condition: a migration tool (Alembic or hand-written, keyed by
   `user_version`) before the first database worth keeping, at the latest when
   onboarding is usable end to end; the `agent_state` WebSocket message reads the title
-  of the agent's `IN_PROGRESS` task (`AgentState` has no task field, ADR 0011) →
+  of the agent's `IN_PROGRESS` task (`AgentState` has no task field, ADR 0011);
+  `PRAGMA application_id` to identify an Adjents file exactly (the guard only
+  refuses a database holding no Adjents table; step 5 code review, C3) →
   **FastAPI app** feature
+- `_database_file()` (`db/engine.py`) treats every `file:` URI as in-memory: a
+  `file:` URI pointing at a file on disk gets no parent directory, and errors name
+  it as given (pre-existing; step 5 code review) → **FastAPI app** feature, with the
+  engine factory
 
 ---
 
@@ -2744,3 +2775,4 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-02 | `agents/models.py` stays one module at the 300-line review trigger | One responsibility (agent domain models and their value types), far from the 500 limit; extracting `BlockingQuestion` or the value types moves code with no functional need |
 | 2026-12-02 | Schema version guard: same version → `create_all` (missing tables only); non-SQLite URL refused by `make_engine()` and `create_db_and_tables()`; read, decide, then write | One code path, a complete database unchanged; a clear error where the user meets it first (it was `ModuleNotFoundError`); the driver applies DDL and `PRAGMA` at once (checked), so the order replaces a transaction |
 | 2026-12-02 | The descriptions of `Literal` aliases in LLM output schemas are the one exception to "no prompt strings in Python source", stated in ARCHITECTURE §3 and `.claude/CLAUDE.md` | ADRs 0011 and 0015 put the description on the alias; a prompt file would tie a type to `PromptLoader` and file reads at import; the rule read first must not contradict the code |
+| 2026-12-02 | A database holding no Adjents table is refused with `ForeignDatabaseError` whatever its version; guard errors give the absolute path | A wrong `DATABASE_URL` must not be offered for deletion nor written to (checked); covers the realistic case in a few lines. Rejected for now: `PRAGMA application_id` (ADR 0014 exit condition) |
