@@ -677,3 +677,194 @@ Implications, to carry out (6.3 unless stated):
 - Noted at the user's request, out of scope: an async factory
   (`await GeneratorInterview.start(...)` returning a ready instance) would make the
   calling-order error impossible by design → Technical debt, FastAPI app.
+
+### 6.2-A — a `message_ids` entry without a row at `resume()`
+
+- Facts: `resume()` skips an id without a row silently (`interview.py:109-115`).
+  `_persist_messages()` writes the messages and `message_ids` in one commit, so the
+  interview never produces the state; nothing prevents it either (no foreign key, and
+  `message_ids` is a JSON array no foreign key could check). Probe (mocked client,
+  real prompts, production factories): 6 messages, the 4th (a Generator reply)
+  deleted → the `DELETE` is accepted, `resume()` raises nothing and reloads 5, the
+  next request sends `user, assistant, user, user, assistant, user` (the two `user`
+  turns merged by the SDK, so the model sees no gap). Read in the code: the gap is
+  permanent (the next `reply()` copies `message_ids`, missing id included) and the
+  extraction transcript loses the message too. The `db/convert` convention: "repair
+  nothing".
+- Options: A skip silently (status quo); B skip with a WARNING log (ids and count,
+  never content); C raise `ConversationCorruptedError(InterviewError)`.
+- **Chosen: C** (recommended): `ConversationCorruptedError(InterviewError)` with
+  `conversation_id` and `missing_message_ids` attributes, constant message (ids, no
+  content), raised before any LLM call. An id without a row means the database
+  contradicts its own index; A and B would build the `BusinessContext`, hence the
+  generated org, from an incomplete transcript without anyone knowing. Rejected: A
+  (against "repair nothing"), B (same wrong data; nobody reads the logs of a local
+  single-user app).
+- **Timing** (agreed): `ConversationNotFoundError` (D7) moves forward from 6.3 to 6.2,
+  so that `resume()`, which raises both, is rewritten once; `InterviewNotStartedError`
+  stays in 6.3.
+- Consequences: the 6.2-B query also reports the missing ids; 6.2b-C can trust the
+  last reloaded message; one test (deleted row → error naming the ids, no LLM call);
+  the smoke script catches the new errors through `InterviewError`.
+
+### 6.2-B — writing `message_ids` through `db/convert` (F48, F90)
+
+- Facts (probes, SQL counted with a `before_cursor_execute` listener):
+  - **Correction to F90's premise**: the identity map holds weak references
+    (`_WeakInstanceDict`). `session.get()` runs no SQL only while something keeps the
+    row object alive; the interview keeps nothing after `add()`, so `session.get()`
+    alone would still run a `SELECT` at every write. The `conftest.py` docstring
+    already says so ("while a test holds a reference").
+  - `merge()` with the row not held: `SELECT` then `INSERT` or `UPDATE`; with the row
+    held: `UPDATE` only, and it returns the held object. The `UPDATE` sets the changed
+    column only (`SET message_ids=?`).
+  - A `rollback()` that discards a flush expires the held row; the next `merge()`
+    reloads it (`SELECT`, `UPDATE`), same object, right value. A `rollback()` with
+    nothing pending expires nothing.
+  - `WHERE id IN (...)` walks the primary key index (`EXPLAIN QUERY PLAN`: `SEARCH
+    messages USING INDEX sqlite_autoindex_messages_1`): rows come back sorted by id,
+    not in `message_ids` order.
+- Not an option: `resume()` reads the messages with one `IN` query, maps id → row and
+  walks `message_ids` in order; a missing id raises `ConversationCorruptedError`
+  (6.2-A). For TDD: with `uuid4` ids, an order test on 4 messages misses the "no
+  reordering" mutation 1 time in 24 → the test fixes decreasing ids (`monkeypatch`).
+- Options: A `merge(conversation_to_table(conv))` at every write, nothing held (plan
+  T7 decision 5); B the same `merge()`, the instance keeping the returned row; C the
+  row kept and one column copied from `conversation_to_table()`; D a new column
+  helper in `db/convert` with `session.get()`. Example (`start()` + 10 `reply()` =
+  21 writes): status quo and A 21 `SELECT`s, B 1, C 0, D 21.
+- **Chosen: B** (recommended): `self._conversation_row` holds what `merge()` returns,
+  set by `start()` and `resume()`; one code path (`merge()` everywhere, `start()`
+  included: one `SELECT` per interview). Fixes F48 (JSON only in `db/convert`,
+  through the existing function) and F90 (no repeated `SELECT`) with no new API and
+  no assumption on which columns change; correct after a `rollback()`. The held row
+  is a handle for the session, never read: `_conversation` stays the source of
+  truth. Rejected: A (F90 not fixed), C (assumes only `message_ids` changes), D (a
+  function outside the "one model ↔ one row" convention, `SELECT` every time).
+- Consequences: the F90 test counts queries (no `SELECT` on `conversations` after
+  `start()`); F30 (read-modify-write with concurrent writers) stays in Technical debt.
+
+### 6.2b-C — state after a failed call, completion (F85, F86)
+
+Split in two parts presented one after the other: C1, a failed turn call; C2, the
+completion and the extraction.
+
+#### C1 — state after a failed turn call
+
+- Facts: `start()` calls the LLM before the conversation exists, so a failure stores
+  nothing; `reply()` commits the user message before the call and appends it to
+  `_messages`. Probe (refusal on a `reply()`, then the caller sends the same text
+  again): 3 messages stored and 3 in memory after the failure; the retry sends `user,
+  assistant, user, user`, the last two with the same text — the SDK merges
+  consecutive turns (`message_create_params.py:56`), so the model gets the text twice
+  in one turn. Failures of a turn after 6.3: the three `LLMResponseError` kinds,
+  `LLMOutputValidationError` after the D5 retry, SDK transport errors, cancellation.
+  A call lasts ≈ 10 s on average (paid run 1).
+- Options: A status quo (user message committed before the call, kept on failure);
+  B atomic turn (request built from `_messages + [user]`, user message and reply
+  committed together after success, nothing stored nor kept in memory on failure);
+  C commit before the call plus a pending state (`retry()`, `reply()` refused while a
+  message waits, `resume()` detecting it). Rejected without a table: commit then
+  delete on failure (B's result in two transactions; a crash in between leaves A's
+  state).
+- **Chosen: B** (recommended): the rule `start()` already follows, extended to
+  `reply()` — a turn is all or nothing, the stored interview holds complete
+  exchanges, and retrying means sending the same text again. A's duplicate is a trap
+  for any natural caller (a "Retry" button); C fixes it at the cost of a state, a
+  method and an error, to protect a few seconds of input the UI keeps anyway.
+- Consequences: one write per `reply()` (one `merge()`, 11 `UPDATE`s instead of 21 in
+  the 6.2-B example); a stored conversation never ends with a user message; tests: a
+  turn error leaves the database and `_messages` unchanged, and resending the same
+  text sends one user turn. Out of this step: the UI keeps the text of a failed turn
+  → Technical debt, FastAPI app / onboarding route.
+
+#### C2 — completion and extraction
+
+**Q&A — what is "the `business_contexts` row"?** Correction to the presentation: the
+term was used without being defined. `business_contexts` is the SQLite table defined
+by `BusinessContextTable` (`db/tables.py:172`), the stored form of the Pydantic
+`BusinessContext` (ADR 0002); a row is one stored `BusinessContext`, written by the
+interview when the extraction succeeds (`interview.py:95-96`). Its `conversation_id`
+column holds the id of the interview that produced it. "Source = the row" means that
+`resume()` learns whether the interview is finished by looking for a row whose
+`conversation_id` is the resumed conversation's id (one `SELECT`), rather than by
+reading `ready_to_generate` in the `metadata` of the last Generator message (already
+loaded, no query): the first proves that a `BusinessContext` exists — the very
+question of F85 —, the second only that the Generator concluded. A `UNIQUE`
+constraint on that column would make SQLite itself refuse a second row for the same
+conversation (`IntegrityError` at commit); none exists today.
+
+- Facts: `_completed = True` is set before the extraction (`interview.py:92-94`), so a
+  failed extraction is never run again (F86, probe b), while the closing turn is
+  already committed; `_completed` lives in memory only, so a resumed, completed
+  interview creates a second `BusinessContext` (F85, probe a). The `metadata` flag
+  (D4) says the Generator concluded, not that the extraction succeeded.
+  `business_contexts.conversation_id` has no constraint (no `unique` nor index in
+  `db/tables.py`). Org generation receives a `BusinessContext` object; the table's
+  only reader is the smoke script (`rows[0]`). The Brief says nothing of what follows
+  the conclusion; adjustments go through team setup (step 8).
+- **C2a — where the extraction sits. Chosen: A** (recommended): in the closing turn —
+  turn call, extraction call, then one commit (user message, reply,
+  `BusinessContext`); a failed extraction stores nothing, and retrying means sending
+  the same answer again (C1). No intermediate "concluded without context" state is
+  ever stored; no new API; F86 fixed by construction. Cost: a retry also runs the
+  turn call again, and the model may not conclude again (the interview then goes on,
+  unbroken). Rejected: B (turn committed, then a public idempotent `finish()`: an
+  intermediate state to store, expose after `resume()` and retry, two paths for every
+  caller), C (retry at the next concluding `reply()`: depends on the model concluding
+  again).
+- **C2b — a `reply()` after the conclusion. Chosen: A** (recommended): refused with
+  `InterviewCompletedError(InterviewError)` (D7 convention, constant message), before
+  any LLM call; F85 fixed by construction. Rejected: B (allowed without extraction:
+  paid turns whose content never reaches the `BusinessContext`).
+- **Restored state — chosen: the row**: `resume()` sets the completion when a
+  `business_contexts` row has the conversation's id (one `SELECT`). Under C2a = A the
+  `metadata` flag says the same; the row answers F85's question directly.
+- **`UNIQUE` on `business_contexts.conversation_id` — chosen: yes, in 6.3**, with the
+  F92 rename (one `SCHEMA_VERSION` bump to 2): "one interview gives one context" is a
+  domain rule the database then enforces whatever the writer. First such constraint
+  in `db/tables.py`.
+- Consequences: tests — a failed extraction leaves the database and memory unchanged,
+  then resending creates one context (F86); `resume()` of a completed interview then
+  `reply()` raises `InterviewCompletedError` without an LLM call (F85); the current
+  duplicate test is rewritten; in 6.3 a test that the database refuses a second row.
+  Out of this step: how the onboarding route gets the `BusinessContext` and the
+  completion after `resume()` (which returns nothing) → Technical debt, FastAPI app /
+  onboarding route, with C1.
+
+### F101 — checking the prompts' behavior
+
+- Facts: unit tests mock the client, so they check what the code sends, never what
+  the model answers; only a real call checks a prompt instruction. The smoke plays one
+  nominal English scenario (the name given at turn 1, "yes" to every closing
+  question) and checks no field (F99). Changed in 6.3 and exercised by no scenario:
+  F93 (founder's name), F94 (user's language), F96 ("no" to the third closing
+  question, new information during the closing). Visible in the nominal run: F95,
+  F102, F103, F104. Paid run 1: ≈ $0.40 for one full interview; F93 and F96 need the
+  closing and the extraction, i.e. a full interview each. One run is one sample of a
+  non-deterministic model: it shows the prompt *can* behave, not that it does every
+  time; an eval repeats each scenario N times and measures a pass rate per check.
+  Step 10.1 already plans to run the smoke scripts per provider, and its per-call
+  traces are to be reused for evals; no eval harness is planned.
+- Options: A smoke scenarios in 6.3 only (a `--scenario` argument, e.g. `alex`, `fr`,
+  `noname`, `closing-no`; automatic checks on stable facts — `BusinessContext`
+  fields, the turn where `ready_to_generate` becomes true —, human reading for the
+  rest; each played once in the second paid run); B an eval in step 10 only; C both.
+- **Chosen: C** (recommended): a step that fixes a behavior checks it at least once,
+  hence the scenarios in 6.3; reliability (N runs, several providers) needs the step
+  10 tooling, which reuses the same scenarios. Rejected: A (one sample, no
+  reliability nor provider measure), B (the 6.3 prompt fixes left unchecked until step
+  10).
+- Consequences: the second paid run plays ≈ 4 interviews (≈ $1.60 estimated from run
+  1, to confirm before the run); F99's field checks use the same mechanism; the smoke
+  script grows (helpers into `scripts/_common.py` beyond 400 lines; duplicated helpers
+  stay in 8.6); routed to 10.1: turn the interview smoke scenarios into an eval.
+  Not now: starting a scenario from a stored conversation through `resume()` to pay
+  only the closing — that prefix would come from the old prompt.
+
+### End of the decision session (2026-12-03)
+
+Part 2 settled 6.2-A, 6.2-B, 6.2b-C (C1, C2) and F101. Every finding of 6.1 now has a
+decision and a target sub-step: 6.2 → F80, F81, F84, F90, F98, plus 6.2-A and 6.2-B;
+6.2b → F85, F86 (C1, C2); 6.3 → F79, F82, F83, F87–F89, F91–F97, F99–F104 and the
+implications of D1, D2, D3, D5, D6, D7, F92, plus the `UNIQUE` constraint of C2.
