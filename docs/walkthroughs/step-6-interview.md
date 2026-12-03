@@ -466,3 +466,214 @@ The run is added as evidence to F92, F95 and F97 (no new number).
 - F98–F104 and their target steps validated as listed.
 - No `python.analysis.extraPaths` setting (Q2).
 - 6.1 complete: findings F79–F104.
+
+---
+
+## Decisions for 6.2, 6.2b and 6.3 (session of 2026-12-03)
+
+Each decision was presented with the verified facts, 2–4 options with pros and cons,
+the same example under each option, what depends on it and a recommendation.
+
+### D4 — what a Generator message stores and replays
+
+- Facts: `Message.content` is "Message text" (its docstring) and holds plain text in
+  team setup and reconfiguration, which keep control data in `metadata`; the interview
+  stores the raw JSON reply there. `complete_structured()` returns a validated
+  instance, not the raw text. `metadata` (`dict[str, JsonValue]`) holds
+  `ready_to_generate` and `missing_mandatory_info`, and the turn rebuilds identically
+  from `content` + `metadata` (probe).
+- Options: A JSON in `content` (status quo, re-serialized); B text only; C text in
+  `content`, turn state in `metadata`, the JSON rebuilt for the replay; D as C, text
+  only replayed.
+- **Chosen: C** (recommended). Displayable text and control state are separated, as in
+  team setup; the completion signal is persisted (F85); the model's input is
+  unchanged, while B and D would change its behavior in a way only paid runs measure.
+- Depends on it: D3 (the `metadata` keys), 6.2b / F85 / F86 (restoring the completion,
+  sub-question of C), F79 (tests of the exact replay), `_build_transcript()`.
+
+### D1 — LLM-facing text in output models (cross-step: 6.3, 7.3, 8.5b)
+
+- Facts (probes, `anthropic` 2.1.0 `transform_schema`): the whole class docstring
+  becomes the schema `description`, `Attributes:` section included; each
+  `Field(description=...)` is sent as is; the class name and field titles are sent;
+  the SDK appends `{pattern: ...}` to `work_hours`. A `json_schema_extra` hook can
+  drop the class description while the docstring stays in the code; an alias
+  description nested in the schema survives it. The "Structured outputs" docs show
+  models without any description and state that changing only descriptions does not
+  invalidate the grammar cache.
+- Options: A extend the exception (field meanings in the output model); B no LLM text
+  in output models (docstring dropped from the schema, meanings in the `.md`); C
+  meanings in the `.md`, parsed and injected into the schema at run time.
+- First recommendation B (narrow exception, all LLM text in one place). The user
+  asked what A really costs; the negatives reviewed: the class docstring leaks
+  developer notes unless written for the LLM; one text for two audiences; duplicate
+  descriptions if the `.md` keeps them; local models (step 10) may not show schema
+  descriptions to the model — not checked; no `version` for text in Python. None
+  blocking. Revised recommendation: A, which generalizes the step 5 exception rather
+  than adding a new kind.
+- **Chosen: A, with a boundary**: *text describing the shape and meaning of the data
+  an LLM produces lives in the types (schema); text describing the task lives in the
+  `.md` prompts.*
+
+Implications, to carry out (6.3 unless stated):
+
+1. Rewrite the rule in `.claude/CLAUDE.md` ("No prompt strings in Python source") and
+   ARCHITECTURE §3: the boundary replaces the exception limited to `Literal` alias
+   descriptions.
+2. Record the decision: an amendment of ADR 0012 (its structured-outputs section
+   already says the docstring and descriptions reach the model) rather than a new
+   ADR — wording proposed to the user when written.
+3. Output models: a class docstring written for the LLM (one or two sentences); a
+   `Field(description=...)` on every field, except fields typed with a described
+   `Literal` alias (a field description replaces the alias one, step 5); developer
+   notes in the module docstring or comments. Exception to the `Attributes:`
+   convention (Decisions log 2026-10-29) for output models only — applies in 6.4,
+   7.4, 8.7.
+4. Two tests per output model: every field has a description (or a described alias);
+   the schema sent holds no developer note (e.g. no `Attributes:` in the class
+   description).
+5. Prompts: the sections describing fields (the extraction's "JSON schema" and
+   "Field instructions", the interview's output-format bullets) leave the `.md`
+   during the 6.3 audit; the `.md` keeps the task.
+6. The same rule binds 7.3 (org generation output model — mind the SDK dropping a
+   `description` next to a `$ref`, step 4b) and 8.5b (adjustments extraction).
+7. Step 10.2: check that every provider client — Ollama included — shows the schema
+   descriptions to the model; if one does not, its client adds the schema to the
+   prompt.
+8. D2 is shaped by it: for a field's meaning to have one source, the extraction
+   output model and `BusinessContext` must share their field definitions.
+
+### D3 — the output model of an interview turn
+
+- Facts: `reply()` returns the dataclass `InterviewResponse` (not validated), `start()`
+  the text only; the 12 item keys exist only in the `interview.md` table and the run
+  used exactly them; a field description on a `list[Alias]` field and the alias
+  description on `items` coexist (probe); enum values without spaces are not affected
+  by the documented casing caveat.
+- **D3a — chosen B** (recommended): one Pydantic model `InterviewTurn`, the turns'
+  `output_type` and the return type of both `reply()` and `start()`; fields kept in
+  today's order (`message`, `ready_to_generate`, `missing_mandatory_info`), so the
+  replayed JSON (D4) is today's format. Rejected: `start()` returning `str` (loses the
+  initial state), an internal model plus the public dataclass (two types).
+- **D3b — chosen B** (recommended): `missing_mandatory_info: list[MandatoryItem]`,
+  `MandatoryItem` a described `Literal` alias of the 12 keys; a test checks that its
+  keys equal those of the `interview.md` table. The vocabulary is in the type, what
+  each item means for the interview stays in the prompt (D1 boundary).
+- **D3c — chosen A** (recommended): two model checks with constant messages at the
+  model (`loc == ()`): `ready_to_generate` implies an empty `missing_mandatory_info`;
+  `message` is not empty. Neither reaches the schema, so a violation surfaces after
+  the paid call as `LLMOutputValidationError` (D5).
+
+### D2 — the output model of the extraction
+
+- Facts (probes): with `class BusinessContext(BusinessContextExtraction)` the subclass
+  inherits fields, descriptions and `hide_input_in_errors` (errors still quote no
+  value); the schema sent for the base holds its 15 fields only; the 3 own fields
+  move to the end of the field order; the table drift test compares dictionaries, so
+  order does not matter.
+- **Chosen: A** (recommended), inheritance: `BusinessContextExtraction` (15 fields,
+  described, class docstring written for the LLM) and `BusinessContext` adding `id`,
+  `conversation_id`, `created_at`, built with
+  `BusinessContext(id=..., conversation_id=..., created_at=...,
+  **extraction.model_dump())`. Rejected: two classes kept equal by a test (two
+  sources, against D1), composition (changes the domain shape, the table and org
+  generation).
+- Consequences: changing an extraction field changes the domain model and the table
+  when its nullability changes (`SCHEMA_VERSION` + DDL fingerprint); the
+  `BusinessContext` docstring documents its own 3 fields only (6.4); `InterviewTurn`,
+  `MandatoryItem` and `BusinessContextExtraction` live in `generator/models.py`.
+
+### F92 — the meaning of `work_hours` in `BusinessContext`
+
+- Facts: every agent has its own `work_hours` (`None` = always active), read by the
+  loop with `scheduler_interval_seconds` and `is_paused`; no agent-side code reads
+  `BusinessContext` (the agent context message shows the agent's own window); org
+  generation alone reads the field, as every agent's default.
+- The user's questions (answered before choosing): when do the user's hours and the
+  agents' windows differ — in the target case (a side business: agents work while the
+  user is away), for agents that must finish before the user's window, for agents
+  that follow third parties' hours (v0.2), when the user restricts the agents; they
+  coincide only when the user wants to work in sync with them. A general agents'
+  window as stored data has no run-time consumer and would be a second source of
+  truth next to each agent's field; a constraint the user states belongs in text
+  (`additional_context`). Agents gain from knowing the user's availability (blocking
+  questions, approvals, deliverables timed for the window, v0.2 meeting slots), but
+  none can read it today.
+- Options: A one meaning (the user's availability), renamed `user_availability`; A′
+  the same without renaming; B two fields; C the agents' window only.
+- **Chosen: A** (recommended), with the minimal org generation change in 6.3:
+  - `BusinessContextExtraction.work_hours` → `user_availability` (`WorkHours | None`):
+    table column renamed, `SCHEMA_VERSION` 1 → 2, DDL fingerprint, conversions,
+    tests, both smoke scripts, the extraction prompt, ARCHITECTURE §3;
+  - the interview item asks when the user is reachable and can review; a constraint
+    on the agents' hours goes into `additional_context` (6.3 prompt audit);
+  - org generation in 6.3: only what the rename forces — `org_generation.py:212`
+    labelled "User availability" and the matching rule line of `org_generation.md`;
+    the rule itself (agents default to `null`, a window only when the role or a stated
+    constraint justifies it, the user's availability given as context) → 7.3;
+  - routed to Technical debt (agent loop / memory): how agents learn the user's
+    availability and use it.
+
+### D5 — retry policy on invalid structured output
+
+- Facts: `complete_structured()` makes one call and never retries; an invalid complete
+  reply raises `LLMOutputValidationError` with `output` and `errors` (location, type,
+  message, no input). With constrained decoding only the rules outside the schema can
+  fail: the D3c checks, and `user_availability`'s format and distinct bounds (probe:
+  `string_pattern_mismatch`, `value_error` "start and end times must differ"). Today
+  the interview retries 3 times on unparsable JSON with a correction string written in
+  Python, the extraction never retries, org generation retries 3 times with Python
+  strings too (`org_generation.py:401, 413`).
+- **D5a — chosen B** (recommended): one retry with feedback (2 attempts at most) for
+  the turns and for the extraction — an `assistant` turn holding the invalid `output`,
+  then a `user` turn listing the failures (location and message), neither persisted;
+  after the second attempt the error is raised (its form: D7). Rejected: no retry
+  (against the Brief's edge case), 3 attempts (little gain after precise feedback),
+  setting `user_availability` to `null` as a last resort (silently changes the
+  meaning; the format is fixed through the prompt, F97).
+- **D5b — chosen A** (recommended): the correction text lives in a prompt file (e.g.
+  `prompts/generator/output_correction.md`), shared by turns and extraction; the code
+  appends the failure list as data (concatenation, no templating). Org generation's
+  Python correction strings → 7.3, same rule.
+- Consequences: F88 resolved; tests assert the exact retry history (F79); the ADR 0012
+  amendment of D1 also updates its sentence on the interview's retry loop.
+
+### D6 — unknown keys in an LLM output (`extra`)
+
+- Facts (probes): `transform_schema` sets `additionalProperties: false` whatever
+  `extra` is — the schema sent is identical with `"ignore"` and `"forbid"`, so
+  Anthropic's constrained decoding cannot produce an unknown key; with `"forbid"` an
+  unknown key raises `extra_forbidden` located at the key's name, never its value;
+  `BusinessContext` inherits the setting from `BusinessContextExtraction` (D2). The
+  case becomes real in step 10 with a provider that does not enforce the schema.
+- **Chosen: B** (recommended): `extra="forbid"` on the output models (`InterviewTurn`,
+  `BusinessContextExtraction`, hence `BusinessContext`); an unknown key becomes an
+  `LLMOutputValidationError` handled by the D5 retry. The validator enforces what the
+  schema sent declares (same reasoning as D1: the type is the source). Rejected:
+  `"ignore"` (silent loss, validator laxer than the schema), a warning naming unknown
+  keys (code for an unreachable case), deferring to 10.2.
+- Consequences: one test per output model (unknown key → error); `BusinessContext`
+  becomes stricter than the other domain models, by inheritance.
+
+### D7 — interview errors: types and messages (F87, F91)
+
+- Facts: after 6.3 three kinds of failure remain — calling order (`reply()` before
+  `start()` / `resume()`), unknown conversation at `resume()`, output still invalid
+  after the D5 retry; the four JSON-parsing raise sites disappear.
+  `LLMOutputValidationError`'s message names the output type, locations and error
+  types, never a value. ADR 0012 §4: callers neither retry nor wrap refusals and
+  truncations; its amendment says nothing of a final `LLMOutputValidationError`.
+- **Chosen: A** (recommended): `InterviewError` stays the module's root;
+  `InterviewNotStartedError(InterviewError)` for the calling order;
+  `ConversationNotFoundError(InterviewError)` with a `conversation_id` attribute; the
+  final `LLMOutputValidationError` propagates unchanged. Messages constant: no LLM
+  text, no user data (a conversation id may appear). Rejected: built-in types
+  (`RuntimeError` too broad, no root), one type with a `kind` attribute (branching on
+  an attribute, wrapping hides the LLM error), the status quo with constant messages
+  (does not fix F91).
+- Consequences: F87 and F91 fixed by construction; a missing message at `resume()`
+  (6.2, decision A) would also sit under `InterviewError`; the smoke script also
+  catches `LLMOutputValidationError`; 7.3 and 8.5b follow the same convention.
+- Noted at the user's request, out of scope: an async factory
+  (`await GeneratorInterview.start(...)` returning a ready instance) would make the
+  calling-order error impossible by design → Technical debt, FastAPI app.
