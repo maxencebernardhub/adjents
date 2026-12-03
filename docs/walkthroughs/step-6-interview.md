@@ -347,3 +347,122 @@ job — the opposite of what he asked for.
 
 - No question from the user on block 3.
 - F92–F97 and their target steps validated as listed.
+
+### Block 4 — `scripts/smoke_generator_interview.py` (215 lines)
+
+#### Reading — block 6.1.4
+
+- Runs the scripted Alex Chen scenario (role-play, in English, completed in step 3.4b)
+  against the real API through `LLMRouter.get_generator_client()`: `start()`, up to 7
+  scripted replies, then up to 3 fallback closing replies, stopping at the first
+  `ready_to_generate`; prints each turn and the still-missing items; exits 1 without a
+  `BusinessContext`. `--llm-debug` (`_common.py`) shows each call's stop reason,
+  output tokens and thinking summary.
+- Database: `create_async_engine("sqlite+aiosqlite:///:memory:")` +
+  `SQLModel.metadata.create_all` (hence the side-effect import of `adjents.db.tables`)
+  and `AsyncSession(engine)` — not the production factories of step 4.7: the schema
+  version guard does not run, and the session keeps SQLAlchemy's default
+  `expire_on_commit=True` where `make_session_factory()` sets `False`. The interview
+  thus runs under a session configuration production does not use.
+- Errors: `InterviewError` and `LLMResponseError` print one line; SDK transport errors
+  print a traceback (F60, step 8.6). `_load_env()` and `_hr()` duplicated across the
+  smoke scripts (step 8.6).
+- Checks: only that a `BusinessContext` row exists; six fields are printed, none is
+  compared with what the scenario states (`Luminescence`, `en`, `18:00-23:00`,
+  auto-entrepreneur). `resume()` is never exercised.
+- The scenario never reaches: a missing founder name (F93), a non-English user (F94),
+  a "no" during the closing sequence (F96). It does give "weekdays only" (F97).
+- Turn 3 joins two literals without a space: "LinkedIn communication.I live in
+  Paris".
+- `MYPYPATH=scripts uv run mypy --strict scripts/smoke_generator_interview.py`
+  (from `backend/`): no issue.
+
+#### Paid run — block 6.1.4 (2026-12-03)
+
+Approved by the user (estimate ≈ $0.40). From `backend/`, `ANTHROPIC_BASE_URL` and
+`ANTHROPIC_CUSTOM_HEADERS` removed from the environment, key loaded by the script:
+`uv run python scripts/smoke_generator_interview.py --llm-debug`, output kept in the
+session scratchpad.
+
+| Measure | Value |
+| --- | --- |
+| Result | exit 0, `ready_to_generate` after the 7 scripted turns and the 3 closing turns |
+| Calls | 12 (`start()`, 10 replies, 1 extraction), every one `end_turn`, no retry |
+| Output tokens | 11,749 in total, 1,747 at most per call (cap 16,000) — ≈ $0.23 at $20 / MTok |
+| Input tokens | Not logged (Technical debt, step 10); estimated ≈ 35,000–45,000 → ≈ $0.15 |
+| Duration | 117 s (112 s in step 3) |
+| `BusinessContext` (printed fields) | `Luminescence`, `Alex Chen`, `en`, auto-entrepreneur with a note that registration is unconfirmed, `domains_to_staff` = Prospecting / LinkedIn communication / Administration / Accounting and invoicing, `work_hours` = `18:00-23:00`, 7 tasks |
+
+Reading trap: with output redirected to a file, Python buffers `stdout` but not
+`stderr`, so the log lines (stderr) appear before the turns they belong to.
+
+What the run shows:
+
+- **Closing sequence** followed exactly: the three questions in order, one per turn,
+  `ready_to_generate` after the "yes" (Brief ✅).
+- **F92 observed live**: turn 4 tells Alex "Your agents can work during the day
+  (finding leads, drafting posts, preparing invoices) and have everything ready for
+  you to review when your evening starts"; the `BusinessContext` stores
+  `work_hours = "18:00-23:00"`, which org generation copies into every agent.
+- **F95 observed**: the Generator says the agents "can start working with real tools
+  from day one", "will match incoming payments to your invoices and keep your calendar
+  limited to your evening window", "connect to Google Workspace and Qonto" — none of
+  which v0.1 does.
+- **F97 observed**: "weekdays only" is lost (`18:00-23:00`).
+- **Team announced vs data passed on**: the Generator presents a team of two agents
+  (Growth; Admin and Finance) and recaps it before generation, while the
+  `BusinessContext` lists four `domains_to_staff`; org generation receives the
+  domains, not the announced team.
+- **Unrequested legal and tax advice with figures**: social contributions "roughly a
+  quarter" of revenue, employment-contract exclusivity rules in France, revenue and
+  billed-day targets — none asked for, none checkable by the system.
+- **Format**: bold markdown (`**Target clients:**`) and emoji in `message`, while the
+  prompt asks for plain text; a thinking summary notices it ("the earlier reply used
+  bold markdown where plain text was asked").
+- **Positive**: one question repeated across turns 2–4 (the brand name) only while
+  unanswered; volunteered information captured; an unanswered clarification turned
+  into a stated assumption the user can correct; the extraction's thinking separates
+  what the user confirmed from what the Generator suggested.
+- The extraction's thinking mentions fields the smoke does not print
+  (`autonomy_preference`, `tasks_user_keeps`): they cannot be checked from the output
+  (F99).
+
+#### Q&A — block 6.1.4
+
+**Q1 — The scenario's coverage (F93, F94, F96 never exercised) had no finding: is that
+normal?** No, it was an omission. A smoke script is a nominal scenario by design, and
+each added scenario is a paid run. But F93, F94 and F96 are behaviors of the model
+facing the prompt: the unit tests mock the client and cannot check them, so only a
+real run can, and all three are fixed in 6.3 → F101 (decision in 6.3: more smoke
+scenarios, an eval in step 10, or both).
+
+**Q2 — Pylance reports `Import "_common" could not be resolved` in the smoke script:
+is that normal?** Yes, with no effect at run time. `uv run python scripts/<name>.py`
+puts the script's directory, `scripts/`, first on `sys.path`, so `import _common`
+finds `_common.py` (the convention stated in `_common.py`'s docstring). mypy needs
+`MYPYPATH=scripts` for the same reason; Pylance only searches the workspace root and
+the virtual environment. A `python.analysis.extraPaths` entry in
+`.vscode/settings.json` (git-ignored, `.gitignore:36`) or a `[tool.pyright]` section
+in `pyproject.toml` would silence it → declined by the user: no change.
+
+#### Findings — block 6.1.4
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F98 | `smoke_generator_interview.py:141-148` | Test fidelity | 🟢 | The smoke builds its database outside the production factories: no schema guard, `expire_on_commit=True` where `make_session_factory()` sets `False` → use the factories | 6.2 (before the second run) |
+| F99 | `smoke_generator_interview.py:190-207` | Missing check | 🟢 | No `BusinessContext` field is compared with what the scenario states; `autonomy_preference` and `tasks_user_keeps` are not even printed; `resume()` is never exercised | 6.3 |
+| F100 | `smoke_generator_interview.py:57-58` | Typo | 🟢 | Two literals joined without a space ("communication.I live") | 6.3 |
+| F101 | `smoke_generator_interview.py:44-93` | Missing check | 🟢 | One nominal English scenario: the prompt behaviors of F93, F94, F96 are checked nowhere → decide: more scenarios, an eval (step 10), or both | 6.3 |
+| F102 | `interview.md` (no rule); run, turns 6–7 and closing | Prompt / data flow | 🟢 | The Generator announces a team composition (2 agents) that the `BusinessContext` does not carry (4 `domains_to_staff`): org generation may build another team than the one announced | 6.3 (prompt), 7.3 (org generation side) |
+| F103 | `interview.md` (no rule); run, turns 4–5 | Prompt gap | 🟢 | Unrequested legal and tax advice with figures (contribution rate, exclusivity clauses, revenue targets), outside the interview's role and unverifiable | 6.3 |
+| F104 | `interview.md:23`; run, turns 0, 3, closing | Prompt adherence | 🟢 | Bold markdown and emoji in `message` despite "plain text"; whether markdown is allowed depends on the frontend's rendering | 6.3 |
+
+The run is added as evidence to F92, F95 and F97 (no new number).
+
+#### Decisions — block 6.1.4 (2026-12-03)
+
+- Paid run approved by the user (≈ $0.40 estimated, ≈ $0.40 spent: $0.23 measured
+  output plus ≈ $0.15 estimated input).
+- F98–F104 and their target steps validated as listed.
+- No `python.analysis.extraPaths` setting (Q2).
+- 6.1 complete: findings F79–F104.
