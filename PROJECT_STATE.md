@@ -1990,7 +1990,18 @@ on 2026-12-02). Base green: lint, typecheck, 837 tests. State commit `58281a7`.
 - Findings F85–F91 validated by the user: F85, F86 → 6.2b; F87, F88, F89, F91 → 6.3;
   F90 → 6.2.
 
-**Stopped at:** block 6.1.2 done. Next: block 6.1.3 (the two interview prompts).
+### Block 6.1.3 — interview prompts (`61a2e5d`)
+
+- Checked: the extraction prompt's hand-written schema has exactly the 15
+  `BusinessContext` fields minus `id`, `conversation_id`, `created_at`; `model_hint`
+  equals the router's `_GENERATOR_MODEL`; `work_hours` means the user's availability
+  in the interview and extraction, every agent's default active window in org
+  generation (ARCHITECTURE §3, §5), while VISION promises agents "working 24/7".
+- Findings F92–F97 validated by the user: F92 → 6.3 (decision) and 7.3; F93–F97 →
+  6.3. No question.
+
+**Stopped at:** block 6.1.3 done. Next: block 6.1.4 (smoke script, then a paid run on
+the user's approval).
 
 ---
 
