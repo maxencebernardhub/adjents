@@ -1951,10 +1951,31 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
 ## Last session — 2026-12-03 (step 6 — interview walkthrough)
 
 Branch `refactor/walkthrough-interview`, created from `main` (`535dcb1`; PR #12 merged
-on 2026-12-02). Base green: lint, typecheck, 837 tests.
+on 2026-12-02). Base green: lint, typecheck, 837 tests. State commit `58281a7`.
 
-**Stopped at:** branch created, step 5 merge recorded. Next: the step 6 plan (order of
-the sub-steps, blocks of 6.1, the decisions of 6.2, 6.2b and 6.3), then 6.1.
+### Plan (validated 2026-12-03)
+
+- 6.1 in four blocks: tests, `generator/interview.py`, the two prompts, the smoke
+  script (read, then one paid run). Notes in `docs/walkthroughs/step-6-interview.md`,
+  one `docs(walkthrough)` and one `docs(state)` commit per block.
+- One decision session for 6.2, 6.2b and 6.3 (linked: what a Generator message stores
+  changes `resume()`, the transcript and 6.2b), then 6.2 → 6.2b → 6.3 with TDD, a
+  second paid smoke run, 6.4 on the final code, 6.5.
+
+### Block 6.1.1 — interview tests (`14a76b1`)
+
+- 17 tests: mocked client (`MagicMock(spec=AnthropicClient)`, no signature check —
+  probe), real `PromptLoader` on stub prompts, real in-memory database.
+- 8 one-line mutations of `interview.py` survive (history, system prompt, retry
+  feedback, reload order, no commit at all, `conversation_id`, empty transcript,
+  missing-key default); file identical to `HEAD` after each.
+- Probe: the in-memory engine shares one connection (`StaticPool`); a second session
+  sees flushed rows, and closing it after a query rolls the first one's back →
+  prove a commit with `rollback()` then a `populate_existing` read.
+- Findings F79–F84 validated by the user: F79, F82 → 6.3; F80, F81, F84 → 6.2; F83 →
+  6.2b / 6.3. No question.
+
+**Stopped at:** block 6.1.1 done. Next: block 6.1.2 (`generator/interview.py`).
 
 ---
 
