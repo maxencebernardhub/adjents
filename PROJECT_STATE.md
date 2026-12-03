@@ -2000,8 +2000,26 @@ on 2026-12-02). Base green: lint, typecheck, 837 tests. State commit `58281a7`.
 - Findings F92–F97 validated by the user: F92 → 6.3 (decision) and 7.3; F93–F97 →
   6.3. No question.
 
-**Stopped at:** block 6.1.3 done. Next: block 6.1.4 (smoke script, then a paid run on
-the user's approval).
+### Block 6.1.4 — smoke script and paid run (`fd9722a`)
+
+- Read: the smoke builds its database outside the production factories (no schema
+  guard, `expire_on_commit=True`), compares no `BusinessContext` field with the
+  scenario, never runs `resume()`; one nominal English scenario. mypy `--strict` on
+  it: clean.
+- Paid run approved by the user (estimate ≈ $0.40): `--llm-debug`, base URL and custom
+  headers removed from the environment. Exit 0, 12 calls all `end_turn`, no retry,
+  11,749 output tokens (max 1,747 per call, cap 16,000), 117 s; ≈ $0.23 output
+  measured + ≈ $0.15 input estimated.
+- Observed: closing sequence followed exactly; agents announced as working during the
+  day while `work_hours` = `18:00-23:00` (F92); v0.1 limits ignored (F95); "weekdays
+  only" lost (F97); a 2-agent team announced vs 4 domains passed on; unrequested
+  legal and tax figures; markdown and emoji in `message`.
+- Two questions: the scenario's coverage → F101; Pylance on `_common` (expected, no
+  setting added).
+- Findings F98–F104 validated by the user: F98 → 6.2; F99–F104 → 6.3 (F102 also 7.3).
+  6.1 complete: F79–F104.
+
+**Stopped at:** 6.1 done. Next: the decision session for 6.2, 6.2b and 6.3.
 
 ---
 
@@ -2353,9 +2371,11 @@ Branch: `feat/task-entity` — full `/feature` workflow
 
 Branch: `refactor/walkthrough-interview`
 
-- [ ] 6.1 Walkthrough: `test_generator_interview.py` → `generator/interview.py` →
+- [x] 6.1 (✅ blocks 6.1.1–6.1.4, `14a76b1`, `c8f16a5`, `61a2e5d`, `fd9722a`)
+  Walkthrough: `test_generator_interview.py` → `generator/interview.py` →
   `prompts/generator/interview.md` + `extract_business_context.md` → run
-  `smoke_generator_interview.py --llm-debug`
+  `smoke_generator_interview.py --llm-debug` — findings F79–F104 (notes:
+  `docs/walkthroughs/step-6-interview.md`)
 - [ ] 6.2 Tech debt: `resume()` N sequential SELECTs → single `WHERE id IN (...)`
   query (TDD, test asserting the query count). The `message_ids` read-modify-write
   in the same code stays out of scope (Technical debt, MessageDispatcher — F30), but
@@ -2850,3 +2870,5 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-02 | Schema version guard: same version → `create_all` (missing tables only); non-SQLite URL refused by `make_engine()` and `create_db_and_tables()`; read, decide, then write | One code path, a complete database unchanged; a clear error where the user meets it first (it was `ModuleNotFoundError`); the driver applies DDL and `PRAGMA` at once (checked), so the order replaces a transaction |
 | 2026-12-02 | The descriptions of `Literal` aliases in LLM output schemas are the one exception to "no prompt strings in Python source", stated in ARCHITECTURE §3 and `.claude/CLAUDE.md` | ADRs 0011 and 0015 put the description on the alias; a prompt file would tie a type to `PromptLoader` and file reads at import; the rule read first must not contradict the code |
 | 2026-12-02 | A database holding no Adjents table is refused with `ForeignDatabaseError` whatever its version; guard errors give the absolute path | A wrong `DATABASE_URL` must not be offered for deletion nor written to (checked); covers the realistic case in a few lines. Rejected for now: `PRAGMA application_id` (ADR 0014 exit condition) |
+| 2026-12-03 | Step 6 plan: 6.1 in four blocks; one decision session for 6.2, 6.2b and 6.3, then 6.2 → 6.2b → 6.3 with TDD, a second paid smoke run, 6.4 on the final code, 6.5 | The three sub-steps share decisions (what a Generator message stores); docstrings written on code that 6.3 rewrites would be redone |
+| 2026-12-03 | A test proves a commit with `rollback()` then a `populate_existing` read, never with a second session on the in-memory engine | The in-memory engine shares one connection (`StaticPool`): a second session sees uncommitted rows, and closing it after a query rolls the first one's back (checked) |
