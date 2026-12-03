@@ -2086,8 +2086,45 @@ Same format as part 1; details and probes in the walkthrough, section "Decisions
   turn, and how the onboarding route gets the completion and the `BusinessContext`
   after `resume()` → Technical debt (FastAPI app).
 
-**Stopped at:** decision session done (parts 1 and 2). Next: propose the blocks of 6.2,
-then 6.2 → 6.2b → 6.3 with TDD.
+### Step 6.2 plan (validated 2026-12-03)
+
+Each block follows the TDD cycle (red, minimum to green, lint / typecheck / tests,
+diff and commit messages shown to the user first) and ends with its own `docs(state)`
+commit.
+
+- **Block 1 — characterization tests (F80, F81, F84)**, green from the start, each
+  proven by a one-line mutation: a test helper reading what SQLite committed
+  (`rollback()` then `populate_existing=True`) used by the `start()` / `reply()`
+  tests (mutation M5); after `resume()`, a `reply()` sends the original history in
+  order, with ids fixed in decreasing order (`monkeypatch` on `uuid4`) so the test
+  still catches a missing reorder after the `IN` query (mutations M4, truncated
+  history); the `interview` fixture returns instead of yielding, no test reads a
+  private attribute, the column-format assertion goes through
+  `conversation_from_table()`. Commit `test(interview): prove commits and the
+  resumed history`.
+- **Block 2 — `resume()` (6.2-A, part of 6.2-B)**: red tests — one `SELECT` for the
+  messages, a deleted message → `ConversationCorruptedError` (`missing_message_ids`,
+  no LLM call), an unknown id → `ConversationNotFoundError` (`conversation_id`);
+  then one `IN` query, an id → row map walked in `message_ids` order, both classes
+  under `InterviewError`. Probe first: attaching the SQL listener through the
+  fixture's session (`async_session.bind`). Commits `feat(interview): raise typed
+  errors for a missing or corrupted conversation`, `refactor(interview): load the
+  resumed messages in one query`.
+- **Block 3 — writing the conversation (F48, F90, 6.2-B)**: red test — no `SELECT` on
+  `conversations` after `start()`; then `merge(conversation_to_table(...))`, the
+  returned row kept in `self._conversation_row`, set by `start()` and `resume()`.
+  Commit `refactor(interview): write the conversation through db/convert`.
+- **Block 4 — smoke database (F98)**: `make_engine`, `create_db_and_tables`,
+  `make_session_factory` replace `create_all` and the side-effect import; checked
+  with `MYPYPATH=scripts uv run mypy --strict` (no paid run before 6.3). Commit
+  `refactor(scripts): build the interview smoke database with the production
+  factories`.
+- Order: block 1 first, so that blocks 2 and 3 change covered code; block 3 before
+  6.2b, whose atomic turn rewrites `_persist_messages()` on top of the `merge()`.
+- Context: a `/clear` is planned between 6.2b and 6.3 (6.3 reads many other files).
+
+**Stopped at:** decision session done (parts 1 and 2); 6.2 plan validated (4 blocks).
+Next: 6.2 block 1, then 6.2 → 6.2b → 6.3 with TDD.
 
 ---
 
