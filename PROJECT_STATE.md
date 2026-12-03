@@ -2054,8 +2054,40 @@ options in `docs/walkthroughs/step-6-interview.md`, section "Decisions".
   the completion), F101 (checking prompt behavior: smoke scenarios, step 10 eval, or
   both).
 
-**Stopped at:** decision session part 1 done (D1–D7, F92). Next: decisions 6.2-A,
-6.2-B, 6.2b-C and F101, then 6.2 → 6.2b → 6.3 with TDD.
+### Decision session, part 2 — 6.2-A, 6.2-B, 6.2b-C, F101 (2026-12-03)
+
+Same format as part 1; details and probes in the walkthrough, section "Decisions".
+
+- Probes: a deleted message row is accepted (no foreign key) and `resume()` reloads
+  5 of 6 messages without error, the next request sending two merged `user` turns;
+  the identity map is weak (`_WeakInstanceDict`), so `session.get()` avoids SQL only
+  while the row object is held — correction to F90's premise; `merge()` on a held row
+  sends one `UPDATE` of the changed column, and stays correct after a `rollback()`;
+  `WHERE id IN (...)` returns rows sorted by id (primary key index), not in
+  `message_ids` order; after a failed `reply()`, resending the same text sends it
+  twice in one merged turn.
+- 6.2-A (C): an id without a row raises `ConversationCorruptedError(InterviewError)`
+  (`conversation_id`, `missing_message_ids`); `ConversationNotFoundError` (D7) moves
+  forward to 6.2.
+- 6.2-B (B): `merge(conversation_to_table(...))` at every write, the instance keeping
+  the returned row; `resume()` reads the messages with one `IN` query, reordered in
+  Python.
+- 6.2b-C1 (B): a turn is atomic — user message and reply committed together after a
+  successful call, nothing stored or kept in memory on failure.
+- 6.2b-C2 (A, A): the extraction belongs to the closing turn (one commit with the
+  `BusinessContext`); `reply()` after the conclusion raises `InterviewCompletedError`;
+  `resume()` restores the completion from the `business_contexts` row; a `UNIQUE`
+  constraint on `business_contexts.conversation_id` in 6.3, with the F92 schema bump.
+- F101 (C): smoke scenarios in 6.3 (e.g. `alex`, `fr`, `noname`, `closing-no`, with
+  automatic checks on stable facts), turned into an eval in step 10.
+- One question (the undefined term "the `business_contexts` row") recorded as Q&A,
+  with the correction to the presentation.
+- Routed: eval of the interview scenarios → 10.1; the UI keeping the text of a failed
+  turn, and how the onboarding route gets the completion and the `BusinessContext`
+  after `resume()` → Technical debt (FastAPI app).
+
+**Stopped at:** decision session done (parts 1 and 2). Next: propose the blocks of 6.2,
+then 6.2 → 6.2b → 6.3 with TDD.
 
 ---
 
@@ -2418,9 +2450,16 @@ Branch: `refactor/walkthrough-interview`
   `_persist_messages` stops serializing `message_ids` itself
   (`row.message_ids = json.dumps(...)`, `interview.py:197`) and goes through
   `db/convert` (ADR 0002: JSON only in `db/` — step 4.5, F48)
+  - Decided on 2026-12-03 (6.2-A, 6.2-B): an id without a row raises
+    `ConversationCorruptedError`; `ConversationNotFoundError` moves here from 6.3;
+    `merge(conversation_to_table(...))` with the returned row kept by the instance
 - [ ] 6.2b Partial state: `reply()` persists the user message before the LLM call, so a
   failed call (network, refusal, truncation) leaves the stored conversation ending with
   an unanswered user message — decide the fix (TDD)
+  - Decided on 2026-12-03 (6.2b-C): atomic turn (user message and reply committed
+    together after success); the extraction inside the closing turn's commit;
+    `InterviewCompletedError` after the conclusion; completion restored from the
+    `business_contexts` row
 - [ ] 6.3 Prompt audit for Claude 5.5 (patterns written for 4.x models — e.g.
   `/claude-api prompt-audit`); adopt structured outputs (step 4b) for interview turns
   and `BusinessContext` extraction; unknown keys in the extraction JSON are dropped
@@ -2446,6 +2485,9 @@ Branch: `refactor/walkthrough-interview`
     question above. Findings to fix in 6.2: F80, F81, F84, F90, F98; in 6.2b: F85,
     F86; in 6.3: F79, F82, F83, F87, F88, F89, F91, F92, F93–F97, F99, F100,
     F102–F104 (F101 to decide). Second paid smoke run after 6.3
+  - Decided on 2026-12-03 (part 2): F101 → smoke scenarios (e.g. `alex`, `fr`,
+    `noname`, `closing-no`) with automatic checks, played in the second paid run;
+    `UNIQUE` on `business_contexts.conversation_id` with the F92 schema bump (6.2b-C2)
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -2597,7 +2639,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
     Anthropic's feature)
   - LLM observability: per-call trace (model, effort, usage, `stop_reason`, thinking
     summary) captured at the router; storage and retention; sensitivity rules; reuse
-    for evals and for an agent-reasoning UI
+    for evals and for an agent-reasoning UI. From step 6 (F101): turn the interview
+    smoke scenarios into an eval — N runs per scenario and per provider, pass rate
+    per check
   - Prompt caching (measure `usage.cache_read_input_tokens` with the traces)
   - Input overhead of structured-output schemas (about 208 input tokens for a
     one-field model, one call in the step 4b probes): measure with the traces
@@ -2804,6 +2848,10 @@ Branch: `feat/llm-router` — full `/feature` workflow
   (`await GeneratorInterview.start(...)` returning a ready instance) would make that
   impossible by design, at the cost of a larger API change → **FastAPI app** feature,
   with the onboarding route (step 6, D7)
+- Onboarding route and interview: a failed turn stores nothing (step 6.2b), so the UI
+  must keep the user's text for a retry; `resume()` returns nothing, so the route needs
+  a way to learn whether the interview is finished and to get its `BusinessContext` →
+  **FastAPI app** feature, with the onboarding route (step 6, 6.2b-C)
 
 ---
 
@@ -2939,3 +2987,8 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-03 | (D5) One retry with feedback on `LLMOutputValidationError` for turns and extraction; correction text in a prompt file | With constrained decoding only rules outside the schema fail, rarely and precisely; prompt text stays out of Python. Rejected: no retry, 3 attempts, `null` fallback for the availability |
 | 2026-12-03 | (D6) `extra="forbid"` on output models | The validator enforces what the schema sent declares (`additionalProperties: false`); no effect on Anthropic, a retry for a lax provider (step 10) |
 | 2026-12-03 | (D7) `InterviewError` root with `InterviewNotStartedError` and `ConversationNotFoundError`; the final `LLMOutputValidationError` propagates unchanged; constant messages | One type per kind of failure for the future API; LLM errors stay one uniform family, as ADR 0012 does for refusals. Rejected: built-in types, a `kind` attribute, the status quo |
+| 2026-12-03 | (6.2-A) A `message_ids` entry without a row raises `ConversationCorruptedError` at `resume()`; `ConversationNotFoundError` moves to 6.2 | The database contradicts its own index: skipping would build the `BusinessContext` from an incomplete transcript, silently; "repair nothing" (`db/convert`). Rejected: skip, skip with a log |
+| 2026-12-03 | (6.2-B) The interview writes its `Conversation` with `merge(conversation_to_table(...))` and keeps the returned row | JSON stays in `db/convert` with no new function; no repeated `SELECT` (the identity map is weak: only a held row avoids it — checked). Rejected: `merge()` without the row, one column copied, a column helper |
+| 2026-12-03 | (6.2b-C1) An interview turn is atomic: user message and reply committed together after a successful call | Same rule as `start()`; a retry sends the same text, which the status quo duplicates in one merged turn (checked). Rejected: commit before the call, a pending state with `retry()` |
+| 2026-12-03 | (6.2b-C2) The extraction is part of the closing turn's commit; `reply()` after the conclusion raises `InterviewCompletedError`; completion restored from the `business_contexts` row; `UNIQUE` on its `conversation_id` (6.3) | No stored "concluded without context" state; F85 and F86 fixed by construction; the database enforces one context per interview. Rejected: a public `finish()`, a retry at the next concluding reply |
+| 2026-12-03 | (F101) Interview smoke scenarios with automatic checks in 6.3, turned into an eval in step 10 | A step that fixes a prompt behavior checks it once; reliability across runs and providers needs the step 10 tooling. Rejected: scenarios only, eval only |
