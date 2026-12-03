@@ -131,3 +131,143 @@ Severity: 🟠 medium · 🟢 low. No runtime bug in the tests themselves.
 
 - No question from the user on block 1.
 - F79–F84 and their target steps validated as listed.
+
+### Block 2 — `generator/interview.py` (244 lines)
+
+#### Place in the flow — block 6.1.2
+
+```text
+caller (smoke script; later the onboarding API route)
+  └─ GeneratorInterview(client, prompt_loader, session)
+       ├─ start()   → LLM (turn) → Conversation + kickoff + reply persisted → text
+       ├─ reply(t)  → user message persisted → LLM (turn) → reply persisted
+       │              └─ ready_to_generate (first time) → LLM (extraction)
+       │                   → BusinessContext persisted → org generation reads it
+       └─ resume(id) → Conversation + Messages reloaded, no LLM call
+```
+
+- Calls: `AnthropicClient.complete()` (ADR 0012), `PromptLoader.get()` (two keys),
+  `db/convert` (`message_*`, `conversation_*`, `business_context_to_table`),
+  `AsyncSession` directly (no repository layer, F28).
+- One instance = one conversation, held in memory (`_conversation`, `_messages`,
+  `_completed`) and mirrored in SQLite after each step.
+
+#### Design choices — block 6.1.2
+
+| Choice | Benefit | Cost |
+| --- | --- | --- |
+| LLM called **before** the conversation exists (`start()`) | A failed first call leaves nothing in the database | The kickoff turn is built by hand, then persisted after |
+| Hidden kickoff turn (`kickoff_message` in the prompt frontmatter, default `"Hello."`) | The API needs a first `user` turn; the Generator speaks first | The kickoff is stored as a user message and appears in the transcript ("User: Hello.") |
+| Generator messages store the **raw JSON** reply (plan T7 decision 2) | The history replayed to the LLM shows it its own format | Every reader parses the JSON again (`_build_transcript`) |
+| Retry ×3 on invalid JSON with the bad reply + a correction turn, not persisted (decision 3) | The stored transcript stays clean | Covers `JSONDecodeError` only (probe c) |
+| One extraction call at `ready_to_generate` (decision 4; same pattern as ADR 0008) | One structured summary from the whole transcript | No retry on the extraction |
+| `_completed` flag in memory | No second extraction in the same instance | Not persisted, not restored by `resume()` (probe a) |
+| A commit after every `_persist_messages()` | The transcript survives an interruption (Brief) | One reply = 2 transactions (probe j); not atomic with the LLM call (6.2b) |
+
+#### Idioms — block 6.1.2
+
+| Idiom | What to know (checked where marked) |
+| --- | --- |
+| `from __future__ import annotations` | Annotations are kept as strings (PEP 563), evaluated only on demand. Not needed on Python 3.13 for this file; harmless. |
+| `@dataclass InterviewResponse` | A plain dataclass: no validation, unlike a Pydantic model; whatever `_parse_response` builds is accepted. |
+| `select(T).where(T.id == x)` + `session.exec()` + `.first()` | `sqlmodel.select` returns typed model instances (Decisions log 2026-05-28); `.first()` gives the row or `None`. `session.get(T, pk)` does the same by primary key and returns the identity-map object without SQL when the session already holds it. |
+| In-place update of a loaded row (`row.message_ids = ...`) | The session tracks loaded objects (unit of work): a changed attribute becomes an `UPDATE` at the next flush (probe j: `INSERT, SELECT, UPDATE`). |
+| `session.add()` then `commit()` | `add` registers a new object; `commit` flushes every pending change and commits. Autoflush also flushes before each query. |
+| `**data` into `BusinessContext(...)` | Keys become keyword arguments: an unknown key is dropped (`extra="ignore"`), a key also given explicitly would raise `TypeError` — hence the three `pop()` calls. |
+| Consecutive `user` turns | The SDK documents that consecutive `user` or `assistant` turns "will be combined into a single turn" (`message_create_params.py`, `anthropic` 2.1.0): no API error, the two texts reach the model as one turn. |
+
+#### Per method — block 6.1.2
+
+- **`start()`** (lines 59-76): reads the prompt, sends `[kickoff]`, parses, creates the
+  `Conversation` (participants `["generator", "user"]`), persists kickoff + reply.
+- **`reply()`** (78-98): guard, persists the user message, sends the full history,
+  parses, persists the reply; on the first `ready_to_generate` sets `_completed`,
+  **then** extracts and persists the `BusinessContext`.
+- **`resume()`** (100-115): one `SELECT` for the conversation, one per message id
+  (probe j: 11 for 10 messages — step 6.2); a missing message is skipped silently.
+- **`_call_llm()`** (117-140): turns only (`_TURN_EFFORT`); the client is called
+  outside the `try`, so LLM errors are neither retried nor wrapped (ADR 0012 §4). The
+  final `InterviewError` quotes the first 200 characters of the last reply (probe h).
+- **`_parse_response()`** (142-151): `str()` / `bool()` / `list()` coercions with
+  defaults for the two optional-looking keys (probe d/e).
+- **`_build_llm_messages()`** (153-160): `user` / `generator` senders → `user` /
+  `assistant` roles; the raw JSON goes back as the assistant content.
+- **`_persist_messages()`** (173-198): appends to memory, `add()`s each message,
+  rebuilds the `Conversation` with the new ids, `SELECT`s its row, then inserts it or
+  rewrites `message_ids` in place with `json.dumps` (F30, F48), commits.
+- **`_build_business_context()`** (200-230): extraction call (`_EXTRACTION_EFFORT`), no
+  retry; `json.loads`; drops `id` / `conversation_id` / `created_at`; builds the
+  model; `ValidationError` → `InterviewError` with `str(exc)`.
+- **`_build_transcript()`** (232-244): `User: …` / `Agent: <message field>` blocks.
+
+#### Behaviors checked by probe — block 6.1.2
+
+Mocked client, real prompts, in-memory database built by the production factories.
+
+| # | Scenario | Result |
+| --- | --- | --- |
+| a | Completed interview, `resume()` in a new instance, then a `ready_to_generate` reply | **2** `BusinessContext` rows |
+| b | Extraction returns invalid JSON, then a later `ready_to_generate` reply | `InterviewError`, then no extraction call at all (4 calls): **no** `BusinessContext`, ever |
+| c | Valid JSON without `message` | `InterviewError: Invalid LLM response: 'message'` after **1** call (no retry) |
+| d / e | `ready_to_generate: "false"`, `missing_mandatory_info: "abc"` | `True`; `['a', 'b', 'c']` |
+| f | Refusal during `reply()`, then another `reply()` | 3 messages stored (the unanswered user message stays); next request roles: `user, assistant, user, user` |
+| g | Extraction returns `[]` | Raw `TypeError` (from `[].pop("id", None)`), not `InterviewError` |
+| h | Three invalid replies | `InterviewError` text contains the reply |
+| i | Extraction with a missing field, an off-format `work_hours`, an unknown key | `InterviewError` lists locations, types, the pattern and Pydantic URLs — **no input value** (`hide_input_in_errors`, step 4.7); the unknown key is dropped silently |
+| j | `resume()` of 10 messages; one `reply()` | 11 `SELECT`s; `INSERT, SELECT, UPDATE` twice (2 transactions) |
+
+#### Conformance — block 6.1.2
+
+- Plan T7: decisions 1-4 and 6 implemented. Decision 5 (`session.merge()` for the
+  upsert) is not: `SELECT` then `add()` or an in-place update — same effect, and the
+  6.2 options cover it.
+- Brief: "LLM response missing the expected JSON payload → retry with explicit
+  instruction" holds for unparsable JSON only (probe c); the extraction is never
+  retried. "Resumable" holds for the transcript, not for the completion (probe a).
+- ADR 0012: effort required and passed, interim constants, errors outside the retry
+  `try` ✅. ADR 0002: JSON written outside `db/` (F48, step 6.2).
+- Correction to the 6.3 plan text: since step 4.7 the `InterviewError` built from a
+  `ValidationError` no longer carries input values (probe i); F62's open part is
+  `_call_llm`'s message (probe h).
+
+#### Q&A — block 6.1.2
+
+**Q1 — What is `class InterviewError(Exception): ...` for, and why has it no code?**
+
+- It defines an exception type of the module, so that a caller can catch the interview's
+  failures without catching everything else: the smoke script catches
+  `(InterviewError, LLMResponseError)` (`smoke_generator_interview.py:153`), while a
+  bare `except Exception` would also swallow real bugs.
+- Everything is inherited from `Exception`: the message is kept in `args` and returned
+  by `str(exc)`; traceback and `raise … from …` work (checked). The subclass adds only a
+  name, and the name is what an `except` clause matches.
+- A class body needs at least one statement (an empty body is an `IndentationError`,
+  checked). `...` is the `Ellipsis` literal used as that statement (AST:
+  `Expr(Constant(Ellipsis))`); `pass` is equivalent, and a docstring alone is also a
+  valid body — 6.4 replaces `...` with one. Same style as `TeamSetupError`
+  (`adjents/errors.py:4`).
+- By contrast, `LLMResponseError` has an `__init__` because it carries attributes
+  (`stop_reason`, `model`) that a caller can act on without parsing the message.
+- What it shows: one type for 8 raise sites of different kinds (calling order, missing
+  data, invalid LLM output); a caller tells them apart only by the message text, as
+  the tests do (`match="not found"`) → F91.
+
+#### Findings — block 6.1.2
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F85 | `interview.py:57, 100-115` | Bug | 🟠 | `resume()` does not restore the completion: a completed, resumed interview creates a second `BusinessContext` on the next `ready_to_generate` (probe a) | 6.2b |
+| F86 | `interview.py:92-96` | Bug | 🟠 | `_completed` is set before the extraction: a failed extraction is never retried, the interview never gets a `BusinessContext` (probe b) | 6.2b |
+| F87 | `interview.py:137-140` | Security (data) | 🟠 | The `InterviewError` raised after the retries quotes up to 200 characters of the LLM reply, i.e. user business data (probe h) — F62's open part | 6.3 (D7) |
+| F88 | `interview.py:124-136, 142-151` | Spec deviation | 🟢 | Valid JSON of the wrong shape is not retried (probe c); the Brief's edge case asks for a retry when the payload is missing | 6.3 |
+| F89 | `interview.py:145-149` | Robustness | 🟢 | Lax coercions: `"false"` → `True`, a string → a list of characters (probe d/e) | 6.3 |
+| F90 | `interview.py:188-198` | Efficiency | 🟢 | `_persist_messages()` selects the conversation row at every call while the session holds it (`session.get`); one `reply()` = 2 transactions (probe j) | 6.2 |
+| F91 | `interview.py:42` | Design | 🟢 | `InterviewError` covers failures of different kinds (calling order, missing conversation, invalid LLM output); callers and tests tell them apart by message text only | 6.3 (with D7) |
+
+Already routed, not numbered: partial state after a failed call (probe f, 6.2b);
+non-object extraction JSON (probe g, 6.3); N + 1 `SELECT`s in `resume()` (probe j,
+6.2); JSON outside `db/` (F48, 6.2).
+
+#### Decisions — block 6.1.2 (2026-12-03)
+
+- F85–F91 and their target steps validated as listed.
