@@ -271,3 +271,79 @@ non-object extraction JSON (probe g, 6.3); N + 1 `SELECT`s in `resume()` (probe 
 #### Decisions — block 6.1.2 (2026-12-03)
 
 - F85–F91 and their target steps validated as listed.
+
+### Block 3 — the interview prompts
+
+Read against the Brief (12 mandatory items, language, closing sequence), the role-play
+(`2026-05-20-generator-agent-interview-roleplay.md`, its "What should be added to the
+prompt" list) and `BusinessContext`. The audit for Claude 5.5 is 6.3, not here.
+
+#### Place in the flow — block 6.1.3
+
+- `generator/interview` (82 lines): the system prompt of every interview turn
+  (`start()`, `reply()`). Its frontmatter key `kickoff_message` is read by `start()`;
+  `version`, `description` and `model_hint` are read by nothing (`model_hint` equals
+  the router's `_GENERATOR_MODEL`, `claude-opus-5-5`; step 10 decides its fate).
+- `generator/extract_business_context` (70 lines): the system prompt of the extraction
+  call; the transcript (`User: …` / `Agent: …`) arrives as one user message.
+- Both are fixed texts loaded through `PromptLoader` (no templating, step 4.7).
+
+#### `interview.md` — block 6.1.3
+
+| Section | Content | Against the sources |
+| --- | --- | --- |
+| Output format | One JSON object every turn, `\n` for line breaks, nothing outside | Brief payload ✅; replaced by the schema in 6.3 |
+| Language detection | From the "first substantive message"; English if ambiguous | The opening turn answers the kickoff `"Hello."` — ambiguous by the prompt's own rule — before the user has written anything: no input can give it the user's language (the role-play opens in French). The Brief says "first message" |
+| 12 mandatory items | A key table (`identity` … `closing`) | Brief's 12 items ✅. `identity` is the **business** name only: nothing asks for the founder's name, a required non-null `BusinessContext` field |
+| Closing sequence | 3 questions quoted in English, separate consecutive turns, `ready_to_generate` after a positive answer to the third | Brief ✅. Unspecified: a "no" to the third, or new information given during the sequence; the quoted English wording in a French interview |
+| Guidelines | ≤ 2 questions per turn, say why, one follow-up on vague answers ("what time roughly?"), keep `missing_mandatory_info` up to date | Role-play additions: precise hours ✅, explicit "keep for themselves" ✅ (in `delegation`), business name asked early ❌ |
+| Opening turn | Introduce, explain Adjents, 15–30 minutes, first question; calls the kickoff a "system kickoff message" | It is sent with the `user` role; `"Hello."` is written both here and in the frontmatter |
+
+Not in the prompt: the v0.1 limits (agents draft, they do not send emails or call
+external apps — `.claude/CLAUDE.md` "What NOT to do"); the role-play's Generator states
+them, the prompt never does, so the Generator may promise what v0.1 cannot do.
+
+#### `extract_business_context.md` — block 6.1.3
+
+- The JSON schema in the prompt is written by hand; its 15 keys equal the
+  `BusinessContext` fields minus `id`, `conversation_id`, `created_at` (checked).
+  Structured outputs (6.3) replace it with the schema of the output model.
+- Field instructions match the `BusinessContext` docstring, with two gaps:
+  - `founder_name` (required, non-null) has no rule for a transcript without it;
+    `null` then fails validation → `InterviewError`, and F86 blocks every later
+    extraction;
+  - `work_hours`: one `"HH:MM-HH:MM"` window, no rule for days ("weekdays only" in
+    the smoke scenario) or several windows.
+- Internal contradiction: `domains_to_staff` is to be inferred "from the delegation
+  discussion", while the last line forbids to "invent or infer information that is
+  not explicitly present".
+
+#### What `work_hours` means (checked across the sources) — block 6.1.3
+
+| Source | Meaning |
+| --- | --- |
+| `interview.md`, item `work_hours` | "User's availability and work schedule (when agents should run / when user is reachable)" — two meanings in one item |
+| `extract_business_context.md`, `BusinessContext` docstring | The user's available hours |
+| `org_generation.md:100-104`, ARCHITECTURE §3 | The default **active window of every agent** (deviation allowed "if semantically justified") |
+| ARCHITECTURE §5 | The loop sleeps outside `work_hours` |
+| VISION (opening) | "a full team of AI agents working 24/7" |
+| Role-play | Alex works on his business in the evenings and counts on his team to work "même si je ne suis pas disponible" |
+
+With the role-play's `"18:00-23:00"`, every agent would sleep while Alex is at his day
+job — the opposite of what he asked for.
+
+#### Findings — block 6.1.3
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F92 | `interview.md:52`, `extract_business_context.md:60-61`, `generator/models.py:52-55`, `org_generation.md:100-104` | Design / spec ambiguity | 🟠 | `work_hours` mixes the user's availability and the agents' active window; org generation copies the first into the second, against VISION ("working 24/7") and the role-play → decide the meaning on the producer side | 6.3 (decision), 7.3 (org generation) |
+| F93 | `interview.md:43`, `extract_business_context.md:44` | Prompt gap | 🟢 | The founder's name is never asked, and the extraction has no rule when it is missing (required field; F86 then blocks every later extraction); the role-play's "ask the business name early" is missing | 6.3 |
+| F94 | `interview.md:29-33, 78-82` | Spec deviation | 🟢 | The opening turn cannot be in the user's language (it answers the kickoff, ambiguous by the prompt's own rule); the Brief says "first message", the role-play opens in French | 6.3 |
+| F95 | `interview.md` | Prompt gap | 🟢 | The v0.1 limits (drafts only, no email sent, no external app) are never stated: the Generator may promise what v0.1 cannot do | 6.3 |
+| F96 | `interview.md:56-65, 78-82`; frontmatter `kickoff_message` | Prompt gap | 🟢 | Closing sequence: a "no" to the third question and new information during the sequence are unspecified; the questions are quoted in English; the kickoff is called "system" but sent as `user`, and `"Hello."` is written twice | 6.3 |
+| F97 | `extract_business_context.md:51-52, 60-61, 70` | Prompt gap | 🟢 | `domains_to_staff` is to be inferred while the last line forbids inferring; no rule for days or several windows in `work_hours` | 6.3 |
+
+#### Decisions — block 6.1.3 (2026-12-03)
+
+- No question from the user on block 3.
+- F92–F97 and their target steps validated as listed.
