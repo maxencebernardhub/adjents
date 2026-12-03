@@ -1,6 +1,6 @@
 # Project State
 
-> Updated: 2026-12-02 | Branch: feat/task-entity | Milestone: v0.1 — MVP
+> Updated: 2026-12-03 | Branch: refactor/walkthrough-interview | Milestone: v0.1 — MVP
 
 ---
 
@@ -18,7 +18,7 @@ the Next steps plan below.
 | Generator Agent — interview | ✅ | ✅ | ✅ | ✅ | — (step 6) | ✅ ¹ | ✅ |
 | Generator Agent — org generation | ✅ | ✅ | ✅ | ✅ | — (step 7) | ✅ ¹ | ✅ |
 | Post-generation team setup (user ↔ agents) | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ (step 8) | ✅ |
-| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | — |
+| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ |
 | LLM router | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | LLM clients (Ollama, Anthropic, OpenAI, Google) | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | Async message dispatcher | — | — | — | — | — | — | — |
@@ -1931,7 +1931,30 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
 - `engine.py` 210 → 252 lines; 837 tests; lint, typecheck, markdownlint green; each
   commit checked alone.
 
-**Stopped at:** step 5 done (5.1–5.6). Next: push and PR, on the user's request only.
+### Merge — PR #12 (2026-12-02)
+
+- PR #12 merged on 2026-12-02 (merge commit `535dcb1`, signed by GitHub, verified
+  through the API); branch deleted locally and on GitHub.
+- PR checks: Backend 33 s, Frontend 26 s, the 3 CodeQL analyses green. The CodeQL
+  summary check, not required by `protect-main`, was still pending at the merge and
+  finished green 17 minutes later.
+- `main` checks: the 3 CodeQL analyses ran at the merge. The CI `push` run started
+  10 minutes later, during GitHub's "Incident with Webhooks and Actions" (2026-12-02,
+  16:26–20:51 UTC): Backend 36 s, Frontend 26 s, green. 5 checks, as expected
+  (`uv.lock` unchanged).
+
+**Stopped at:** step 5 complete (5.1–5.6) — PR #12 merged on 2026-12-02 (merge commit
+`535dcb1`, signed by GitHub), branch deleted, CI green on main. Next: step 6.
+
+---
+
+## Last session — 2026-12-03 (step 6 — interview walkthrough)
+
+Branch `refactor/walkthrough-interview`, created from `main` (`535dcb1`; PR #12 merged
+on 2026-12-02). Base green: lint, typecheck, 837 tests.
+
+**Stopped at:** branch created, step 5 merge recorded. Next: the step 6 plan (order of
+the sub-steps, blocks of 6.1, the decisions of 6.2, 6.2b and 6.3), then 6.1.
 
 ---
 
@@ -2628,6 +2651,10 @@ Branch: `feat/llm-router` — full `/feature` workflow
   2026-11-10 and 2026-11-30 (successes on 2026-11-12, 14 and 16). CI and CodeQL stay
   green; cause not investigated (seen 2026-12-01, step 5) → **dedicated `chore/` branch**,
   with the open Dependabot alerts
+- The CI workflow (`ci.yml`) runs on `push` and `pull_request` only: if GitHub never
+  creates the run for a `push` to `main`, nothing can start it short of a new commit.
+  On 2026-12-02 the run for the PR #12 merge started 10 minutes late, during an
+  Actions incident → add a `workflow_dispatch` trigger → **dedicated `chore/` branch**
 - Task queue behavior decided in ADR 0011 and not built in step 5: picking the next
   eligible task (close deadline first, threshold to set), switching (`SUSPENDED`),
   rank renumbering, sleeping until the next wake-up or `not_before`, telling a
