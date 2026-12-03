@@ -2019,7 +2019,43 @@ on 2026-12-02). Base green: lint, typecheck, 837 tests. State commit `58281a7`.
 - Findings F98–F104 validated by the user: F98 → 6.2; F99–F104 → 6.3 (F102 also 7.3).
   6.1 complete: F79–F104.
 
-**Stopped at:** 6.1 done. Next: the decision session for 6.2, 6.2b and 6.3.
+### Decision session, part 1 — D1–D7, F92 (2026-12-03)
+
+Each decision presented with the verified facts, 2–4 options, pros and cons, one
+example under every option and a recommendation; details, probes and the rejected
+options in `docs/walkthroughs/step-6-interview.md`, section "Decisions".
+
+- D4 (C): a Generator message stores its text in `content` and the turn state
+  (`ready_to_generate`, `missing_mandatory_info`) in `metadata`; the replay rebuilds
+  today's JSON.
+- D1 (A, after the user questioned the first recommendation B): text describing the
+  shape and meaning of LLM-produced data lives in the types; task text lives in the
+  `.md` prompts. Eight implications listed in the walkthrough (rule rewritten in
+  `.claude/CLAUDE.md` and ARCHITECTURE §3, ADR 0012 amendment, output model
+  docstrings written for the LLM, two tests per output model, field sections leave
+  the prompts, 7.3, 8.5b, 10.2).
+- D3 (B, B, A): one `InterviewTurn` model returned by `start()` and `reply()`;
+  `missing_mandatory_info: list[MandatoryItem]` (`Literal` alias of the 12 keys,
+  tested against the `interview.md` table); two model checks (ready ⇒ nothing
+  missing, non-empty message).
+- D2 (A): `BusinessContext(BusinessContextExtraction)`, the extraction output model
+  holding the 15 LLM fields.
+- F92 (A): the field becomes `user_availability` (the user's hours only;
+  `SCHEMA_VERSION` 1 → 2); org generation changed in 6.3 only where the rename
+  forces it, its rule in 7.3.
+- D5 (B, A): one retry with feedback for turns and extraction; the correction text in
+  a prompt file, failures appended as data.
+- D6 (B): `extra="forbid"` on output models.
+- D7 (A): `InterviewError` root, `InterviewNotStartedError`,
+  `ConversationNotFoundError`; the final `LLMOutputValidationError` propagates
+  unchanged; constant messages (F87, F91 fixed by construction).
+- Still to decide: 6.2-A (missing message at `resume()`), 6.2-B (writing
+  `message_ids` through `db/convert`), 6.2b-C (state after a failed call, restoring
+  the completion), F101 (checking prompt behavior: smoke scenarios, step 10 eval, or
+  both).
+
+**Stopped at:** decision session part 1 done (D1–D7, F92). Next: decisions 6.2-A,
+6.2-B, 6.2b-C and F101, then 6.2 → 6.2b → 6.3 with TDD.
 
 ---
 
@@ -2406,6 +2442,10 @@ Branch: `refactor/walkthrough-interview`
   adopter: the rule then applies to 7.3 and 8.5b). An unsendable output type fails
   with the SDK's generic `ValueError` ("Schema must have a 'type'…"), naming neither
   field nor type — accepted in the step 4b code review (F78), revisit if it hits
+  - Decided on 2026-12-03 (walkthrough, "Decisions"): D1–D7 and F92 settle every
+    question above. Findings to fix in 6.2: F80, F81, F84, F90, F98; in 6.2b: F85,
+    F86; in 6.3: F79, F82, F83, F87, F88, F89, F91, F92, F93–F97, F99, F100,
+    F102–F104 (F101 to decide). Second paid smoke run after 6.3
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -2438,7 +2478,12 @@ Branch: `refactor/walkthrough-org-generation`
   agents / 18 N-2 / 88 skills vs 13 / 2 / 36 on Opus 4.7 — see step 3 smoke tests).
   From step 4b: the SDK drops a `description` placed next to a `$ref` (a described
   nested model, e.g. the agents of the org); use the `VisualCharacter` alias; same
-  output-model rules as 6.3
+  output-model rules as 6.3. From step 6 (decisions D1, D5, F92, F102): field
+  meanings in the output types, task text in the prompt; correction strings
+  (`org_generation.py:401, 413`) move to a prompt file; agents default to
+  `work_hours = null` unless their role or a constraint the user stated justifies a
+  window, the business context's `user_availability` given as context; check that
+  the team the interview announced matches the generated one
 - [ ] 7.4 Docstrings + comments
 - [ ] 7.5 Spec review (against the 2026-05-22 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -2564,7 +2609,11 @@ Branch: `feat/llm-router` — full `/feature` workflow
   `minimum` / `maximum` accepted, every field required; Gemini: `pattern` not found
   in its docs — checked in step 4b, docs only). `anthropic_client.py` is at 290
   lines (300 = review trigger): decide its split with the SDK error mapping and the
-  protocol (step 4b code review, F77)
+  protocol (step 4b code review, F77). From step 6 (D1, D6): check that every client
+  — Ollama included — shows the schema descriptions to the model (field meanings
+  live there); if one does not, its client adds the schema to the prompt; a
+  provider that does not enforce `additionalProperties: false` meets
+  `extra="forbid"` and the caller's retry
 - [ ] 10.3 Local models: update Ollama; research recent models suited to 24 GB RAM;
   mini benchmark on Adjents tasks (JSON validity, instruction following, tokens/s);
   choose the embedding model for Chroma; remove unused local models
@@ -2745,6 +2794,16 @@ Branch: `feat/llm-router` — full `/feature` workflow
   `file:` URI pointing at a file on disk gets no parent directory, and errors name
   it as given (pre-existing; step 5 code review) → **FastAPI app** feature, with the
   engine factory
+- The user's availability (`BusinessContext.user_availability` from step 6.3) is read
+  by no agent: agents could time blocking questions, approvals and deliverables on it
+  (and v0.2 meeting slots); decide how they learn it (global knowledge base, agent
+  context message, a user profile read by the loop) → **agent loop / Memory feature**
+  (step 6, F92)
+- `GeneratorInterview` can be used before `start()` / `resume()`
+  (`InterviewNotStartedError` from step 6.3): an async factory
+  (`await GeneratorInterview.start(...)` returning a ready instance) would make that
+  impossible by design, at the cost of a larger API change → **FastAPI app** feature,
+  with the onboarding route (step 6, D7)
 
 ---
 
@@ -2872,3 +2931,11 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-02 | A database holding no Adjents table is refused with `ForeignDatabaseError` whatever its version; guard errors give the absolute path | A wrong `DATABASE_URL` must not be offered for deletion nor written to (checked); covers the realistic case in a few lines. Rejected for now: `PRAGMA application_id` (ADR 0014 exit condition) |
 | 2026-12-03 | Step 6 plan: 6.1 in four blocks; one decision session for 6.2, 6.2b and 6.3, then 6.2 → 6.2b → 6.3 with TDD, a second paid smoke run, 6.4 on the final code, 6.5 | The three sub-steps share decisions (what a Generator message stores); docstrings written on code that 6.3 rewrites would be redone |
 | 2026-12-03 | A test proves a commit with `rollback()` then a `populate_existing` read, never with a second session on the in-memory engine | The in-memory engine shares one connection (`StaticPool`): a second session sees uncommitted rows, and closing it after a query rolls the first one's back (checked) |
+| 2026-12-03 | (D4) A Generator message stores its text in `content` and the turn state in `metadata`; the replay rebuilds the JSON | `content` is "Message text" as in team setup; the completion signal is persisted; the model's input is unchanged. Rejected: raw JSON, text only (loses state, changes the model's input) |
+| 2026-12-03 | (D1) Text describing the shape and meaning of LLM-produced data lives in the types (output models, `Literal` aliases); task text lives in the `.md` prompts | A field's meaning sits next to its type, one source for domain and output; generalizes the step 5 alias exception. Rejected: descriptions only in prompts with the docstring dropped from the schema (first recommendation), descriptions parsed from prompts |
+| 2026-12-03 | (D3) `InterviewTurn` is the turns' output type and the return type of `start()` and `reply()`; item keys typed by a `MandatoryItem` alias; ready ⇒ nothing missing and a non-empty message checked by the model | Uniform contract before any consumer exists; keys enforced by the API; an inconsistent state cannot trigger the extraction |
+| 2026-12-03 | (D2) `BusinessContext` inherits from the extraction output model `BusinessContextExtraction` | One definition per field for domain and output (D1); no consumer or table changes. Rejected: two classes kept equal by a test, composition |
+| 2026-12-03 | (F92) `BusinessContext.work_hours` becomes `user_availability`: the user's hours only; agents' windows stay per agent (default `null`, decided in 7.3) | Copying the user's hours into every agent contradicts VISION's 24/7 agents and the target case (side business); a global agents' window has no run-time consumer |
+| 2026-12-03 | (D5) One retry with feedback on `LLMOutputValidationError` for turns and extraction; correction text in a prompt file | With constrained decoding only rules outside the schema fail, rarely and precisely; prompt text stays out of Python. Rejected: no retry, 3 attempts, `null` fallback for the availability |
+| 2026-12-03 | (D6) `extra="forbid"` on output models | The validator enforces what the schema sent declares (`additionalProperties: false`); no effect on Anthropic, a retry for a lax provider (step 10) |
+| 2026-12-03 | (D7) `InterviewError` root with `InterviewNotStartedError` and `ConversationNotFoundError`; the final `LLMOutputValidationError` propagates unchanged; constant messages | One type per kind of failure for the future API; LLM errors stay one uniform family, as ADR 0012 does for refusals. Rejected: built-in types, a `kind` attribute, the status quo |
