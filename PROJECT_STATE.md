@@ -1975,7 +1975,22 @@ on 2026-12-02). Base green: lint, typecheck, 837 tests. State commit `58281a7`.
 - Findings F79–F84 validated by the user: F79, F82 → 6.3; F80, F81, F84 → 6.2; F83 →
   6.2b / 6.3. No question.
 
-**Stopped at:** block 6.1.1 done. Next: block 6.1.2 (`generator/interview.py`).
+### Block 6.1.2 — `generator/interview.py` (`c8f16a5`)
+
+- 10 probes with a mocked client, the real prompts and the production factories: a
+  resumed, completed interview creates a second `BusinessContext`; a failed
+  extraction is never retried; valid JSON of the wrong shape is not retried; lax
+  coercions (`"false"` → `True`); a refusal leaves the user message stored, and the
+  next request sends two `user` turns (merged into one turn, per the SDK docstring);
+  the retry error quotes the LLM reply; a `ValidationError` no longer carries input
+  values (step 4.7); `resume()` of 10 messages runs 11 `SELECT`s.
+- Plan T7 decision 5 (`session.merge()`) not implemented (same effect); correction
+  to the 6.3 plan text: F62's open part is `_call_llm`'s message, not `str(exc)`.
+- One question (the empty `InterviewError` class) → F91.
+- Findings F85–F91 validated by the user: F85, F86 → 6.2b; F87, F88, F89, F91 → 6.3;
+  F90 → 6.2.
+
+**Stopped at:** block 6.1.2 done. Next: block 6.1.3 (the two interview prompts).
 
 ---
 
