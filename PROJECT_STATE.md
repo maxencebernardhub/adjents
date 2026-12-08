@@ -2419,8 +2419,29 @@ audit and decisions".
   interface language passed to `start()` (Technical debt, onboarding route entry); the
   7.3 team-match check removed; 7.3 and 8.5b reuse the `llm/` helper.
 
-**Stopped at:** 6.3.0 done. Next: block 6.3.1 (D1 rule in `.claude/CLAUDE.md` and
-ARCHITECTURE §3, wording proposed first).
+### Block 6.3.1 — the D1 rule in the texts (`4042ec6`, `f2d7613`, 2026-12-08)
+
+Details in the walkthrough, section "6.3.1 — The D1 rule in the texts".
+
+- Grep of every place stating the rule: `.claude/CLAUDE.md`, ARCHITECTURE §3 and §9
+  rewritten; the loader docstring unchanged (still true); specs, reviews and the
+  Decisions log left as history.
+- Rewritten: task text in the `.md` prompts, the shape and meaning of LLM-produced data
+  in the output types; ARCHITECTURE §3 gains "LLM output types" (docstring for the LLM,
+  no `Attributes:` section, a description on every field incl. what `None` means,
+  correction texts in prompt files); §9 points to it; §12 holds the two tests.
+- Probe (`transform_schema`): a field description replaces the alias description only
+  for a field typed by the alias alone; under `list[...]` or `| None` both are kept →
+  F107 (🟢), the two code comments corrected in the same commit.
+- Decided (user's approval of the proposal): tests in §12; references "ARCHITECTURE
+  §3; ADR 0012"; F107 fixed now.
+- Routed: Python correction strings (`interview.py` → 6.3.5; `org_generation.py` → 7.3;
+  `team_setup.py`, `reconfiguration.py` → 8.5b); ARCHITECTURE §3 `BusinessContext` text
+  and a D6 bullet in "LLM output types" → 6.3.4.
+- Checks: markdownlint clean; lint, typecheck, 846 tests green (no test change).
+
+**Stopped at:** 6.3.1 done. Next: block 6.3.2 (`UNIQUE` on
+`business_contexts.conversation_id`, then the `user_availability` rename).
 
 ---
 
@@ -2830,6 +2851,10 @@ Branch: `refactor/walkthrough-interview`
     run), see Last session "Step 6.3 plan"
   - 6.3.0 done on 2026-12-08: audit and decisions F93–F97, F102–F106, item key,
     split S, failed-commit error E (walkthrough, section "6.3.0")
+  - 6.3.1 done on 2026-12-08 (`4042ec6`): D1 rule in `.claude/CLAUDE.md` and
+    ARCHITECTURE §3 / §9 / §12, F107 fixed. Routed to 6.3.4: the `BusinessContext`
+    text of ARCHITECTURE §3 (D2 inheritance) and a D6 (`extra="forbid"`) bullet in
+    §3 "LLM output types"
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -2888,12 +2913,12 @@ Branch: `refactor/walkthrough-org-generation`
   From step 4b: the SDK drops a `description` placed next to a `$ref` (a described
   nested model, e.g. the agents of the org); use the `VisualCharacter` alias; same
   output-model rules as 6.3. From step 6 (decisions D1, D5, F92, F102): field
-  meanings in the output types, task text in the prompt; correction strings
-  (`org_generation.py:401, 413`) move to a prompt file; agents default to
-  `work_hours = null` unless their role or a constraint the user stated justifies a
-  window, the business context's `user_availability` given as context; the interview
-  announces no team (6.3.0, F102), so nothing to match; retries go through the `llm/`
-  retry-with-feedback helper written in 6.3.5 (6.3.0, S)
+  meanings in the output types, task text in the prompt (ARCHITECTURE §3 "LLM output
+  types"); correction strings (`org_generation.py:390, 401, 414`) move to a prompt
+  file; agents default to `work_hours = null` unless their role or a constraint the
+  user stated justifies a window, the business context's `user_availability` given as
+  context; the interview announces no team (6.3.0, F102), so nothing to match; retries
+  go through the `llm/` retry-with-feedback helper written in 6.3.5 (6.3.0, S)
 - [ ] 7.4 Docstrings + comments
 - [ ] 7.5 Spec review (against the 2026-05-22 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -2944,7 +2969,9 @@ Branch: `refactor/walkthrough-team-setup`
   `dict` field becomes an object without properties (only `{}` fits) and a
   `JsonValue` / `Any` field raises `ValueError` before the request → explicit fields;
   same output-model rules as 6.3; retry through the `llm/` helper of 6.3.5 (decide
-  whether to reuse `prompts/generator/output_correction.md` or add one under `agent/`)
+  whether to reuse `prompts/generator/output_correction.md` or add one under `agent/`);
+  the Python correction strings (`team_setup.py:707`, `reconfiguration.py:134`) move
+  to that prompt file (ARCHITECTURE §3 "LLM output types")
 - [ ] 8.5c Prompt audit for Claude 5.5 of `agent/intro.md` and
   `extract_agent_adjustments.md` (written for Sonnet 4.6 — e.g.
   `/claude-api prompt-audit`)
@@ -3380,3 +3407,5 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-08 | (F105) `make_engine()` sets `hide_parameters=True` | SQL error messages quoted business data (probe); the rule of `hide_input_in_errors` for every caller. Rejected: deferring to the app's logging (the message itself circulates) |
 | 2026-12-08 | (E) A failed interview commit is rolled back; `InterviewCompletedError` when a context now exists for the conversation, else the database error re-raised | The one failure the interview can explain gets its business type; infrastructure errors stay unwrapped, like LLM transport errors. Rejected: re-raise only, wrap everything |
 | 2026-12-08 | (F106) Sending thinking blocks back between turns is measured in 10.1 and decided with the 10.2 contract | Unmeasured benefit, certain input cost, provider-specific contract change; D4's rebuilt JSON then becomes a constraint. Rejected: now in 6.3, never |
+| 2026-12-08 | (6.3.1) The D1 rule is stated in `.claude/CLAUDE.md` and in an "LLM output types" paragraph of ARCHITECTURE §3 (output types are the one exception to the `Attributes:` convention); their two tests in §12; references "ARCHITECTURE §3; ADR 0012" | §12 already lists the tests per kind of object; ADR 0012 exists and its 6.3.5 amendment adds the decision without another edit. Rejected: tests in §3 or in CLAUDE.md, §3 alone then an edit in 6.3.5, a reference to the Decisions log (moves in the interlude) |
+| 2026-12-08 | (F107) A field typed by a described `Literal` alias alone adds no description; under `list[...]` or `\| None` both descriptions are kept; the `tasks/models.py` and `agents/models.py` comments corrected in the same commit | Probe (`anthropic` 2.1.0): only the alias-alone case replaces the alias description; `list[MandatoryItem]` needs its own. Rejected: fixing the comments in 7.4 / 8.7, leaving them |
