@@ -2268,8 +2268,28 @@ Same cycle as 6.2; one `docs(state)` commit per block.
 - `interview.py` 282 → 285 lines; `test_generator_interview.py` 470 → 520; 23 tests,
   843 in total. Lint, typecheck, tests green.
 
-**Stopped at:** 6.2b block 1 done (`404a9d4`). Next: 6.2b block 2 (the extraction
-inside the closing turn, F86), then block 3, 6.3.
+### Block 6.2b.2 — extraction inside the closing turn (`2852dc7`, 2026-12-08)
+
+- Two tests: a concluding turn whose extraction returns invalid JSON raises
+  `InterviewError` and leaves 2 messages and no `BusinessContext` (committed read);
+  resending the same answer sends `[kickoff, reply, answer]` (memory unchanged), the
+  extraction transcript ends with the closing turn, then 4 messages and one
+  `BusinessContext` are stored. Red: `4 == 2` (closing turn stored despite the
+  failure); the resend history held 2 extra messages.
+- `reply()` runs the extraction on the messages in memory plus the current turn,
+  then one `_persist_messages(turn, business_context)` commits user message, reply
+  and context together; `_completed` is set after that commit (F86 fixed).
+  `_build_business_context()` and `_build_transcript()` take the messages.
+- Tooling trap hit again: the formatting hook removed the `business_context_to_table`
+  import between two edits, while it had no use; restored once the use was in place.
+- Mutations, all killed, file identical after each: completion set before the
+  extraction (F86 back), transcript without the current turn, context not written (3
+  tests), completion never set (duplicate test).
+- `interview.py` 285 → 295 lines; `test_generator_interview.py` 520 → 573; 25 tests,
+  845 in total. Lint, typecheck, tests green.
+
+**Stopped at:** 6.2b block 2 done (`2852dc7`). Next: 6.2b block 3
+(`InterviewCompletedError`, completion restored at `resume()`, F85), then 6.3.
 
 ---
 
