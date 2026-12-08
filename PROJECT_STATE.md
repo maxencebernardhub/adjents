@@ -2168,9 +2168,25 @@ commit.
   `test_generator_interview.py` 367 → 433; 19 tests, 839 in total. Lint, typecheck,
   tests green.
 
-**Stopped at:** 6.2 block 2 done (`67715ed`, `1c086ca`). Next: 6.2 block 3 (the
-conversation written with `merge(conversation_to_table(...))`, the returned row kept),
-then block 4, 6.2b, 6.3.
+### Block 6.2.3 — writing the conversation (`79ea9eb`, 2026-12-08)
+
+- Two tests: no `SELECT` on `conversations` during a `reply()`, after `start()` and
+  after `resume()`. The second empties the session (`expunge_all()`) before resuming:
+  otherwise the first instance still holds the row and the identity map would find
+  it even if `resume()` did not keep it (a resume happens in a new session anyway).
+  Red: `assert 2 == 0` for both (one `SELECT` per write, two writes per `reply()`).
+- `_persist_messages()`: `self._conversation_row = await
+  self._session.merge(conversation_to_table(...))`, then `commit()`; the `SELECT`, the
+  insert-or-update branch and the `json.dumps` are gone (no `json.dumps` left in
+  `interview.py`: F48 fixed). `resume()` keeps the row it loaded; `__init__` declares
+  `_conversation_row` with a comment on why it is held though never read (F90 fixed).
+- Mutations, both killed, file identical after each: `resume()` not keeping the row
+  (the after-resume test), `merge()`'s row dropped (the after-`start()` test).
+- `interview.py` 285 → 282 lines; `test_generator_interview.py` 433 → 470; 21 tests,
+  841 in total. Lint, typecheck, tests green.
+
+**Stopped at:** 6.2 block 3 done (`79ea9eb`). Next: 6.2 block 4 (the smoke script on
+the production factories, F98), then 6.2b, 6.3.
 
 ---
 
