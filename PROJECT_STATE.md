@@ -2146,9 +2146,31 @@ commit.
 - `test_generator_interview.py` 330 → 367 lines; 17 tests (one replaced), 837 in
   total. Lint, typecheck, tests green.
 
-**Stopped at:** 6.2 block 1 done (`b233200`). Next: 6.2 block 2 (`resume()`: one `IN`
-query, `ConversationCorruptedError`, `ConversationNotFoundError`), then blocks 3–4,
-6.2b, 6.3.
+### Block 6.2.2 — `resume()` (`67715ed`, `1c086ca`, 2026-12-08)
+
+- Probe first: `AsyncSession.bind` is the `AsyncEngine`; a `before_cursor_execute`
+  listener on its `sync_engine` records every statement and is removed cleanly; an
+  empty `IN ()` runs.
+- Typed errors (`67715ed`): `ConversationNotFoundError(InterviewError)`
+  (`conversation_id`) and `ConversationCorruptedError(InterviewError)`
+  (`conversation_id`, `missing_message_ids`), keyword-only, constant messages (ids
+  only). `resume()` sets `_conversation` and `_messages` only after the checks, so a
+  failed `resume()` leaves the instance unchanged (not tested). Red by collection,
+  then a real red on a scratchpad copy against a stub declaring both classes without
+  raising them: 2 failed (base `InterviewError`; `DID NOT RAISE`), 16 passed. The
+  smoke script already catches both through `InterviewError`.
+- One query (`1c086ca`): `select(MessageTable).where(col(MessageTable.id).in_(...))`,
+  rows mapped by id and rebuilt in `message_ids` order. `_recorded_sql(session)`
+  test helper (context manager around the listener). Red: `assert 4 == 1` (one
+  `SELECT` per message). Mutations, both killed, file identical after each: rows
+  kept in SQLite order (caught by the block 1 order test), missing ids not checked.
+- `interview.py` 244 → 285 lines (300 = review trigger; 6.3 rewrites most of it);
+  `test_generator_interview.py` 367 → 433; 19 tests, 839 in total. Lint, typecheck,
+  tests green.
+
+**Stopped at:** 6.2 block 2 done (`67715ed`, `1c086ca`). Next: 6.2 block 3 (the
+conversation written with `merge(conversation_to_table(...))`, the returned row kept),
+then block 4, 6.2b, 6.3.
 
 ---
 
