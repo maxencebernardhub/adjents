@@ -325,6 +325,59 @@ async def test_interrupted_interview_no_business_context(
     assert len(rows) == 0
 
 
+async def test_failed_extraction_stores_nothing(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    mock_client.complete = AsyncMock(
+        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, "not json"]
+    )
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+
+    with pytest.raises(InterviewError, match="BusinessContext extraction failed"):
+        await iv.reply("I am ready.")
+
+    assert len(await _committed(async_session, MessageTable)) == 2
+    assert len(await _committed(async_session, BusinessContextTable)) == 0
+
+
+async def test_closing_reply_resent_after_a_failed_extraction_creates_the_context(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    mock_client.complete = AsyncMock(
+        side_effect=[
+            _AGENT_RESPONSE,
+            _DONE_RESPONSE,
+            "not json",
+            _DONE_RESPONSE,
+            _EXTRACT_RESPONSE,
+        ]
+    )
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+    with pytest.raises(InterviewError):
+        await iv.reply("I am ready.")
+
+    await iv.reply("I am ready.")
+
+    calls = mock_client.complete.call_args_list
+    assert calls[3].args[0] == [
+        {"role": "user", "content": "Hello."},
+        {"role": "assistant", "content": _AGENT_RESPONSE},
+        {"role": "user", "content": "I am ready."},
+    ]
+    transcript = calls[4].args[0][0]["content"]
+    assert transcript.endswith(
+        "User: I am ready.\n\nAgent: Your team is ready to be generated!"
+    )
+    assert len(await _committed(async_session, MessageTable)) == 4
+    assert len(await _committed(async_session, BusinessContextTable)) == 1
+
+
 # --- resume() ---
 
 

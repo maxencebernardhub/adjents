@@ -127,13 +127,17 @@ class GeneratorInterview:
         response = self._parse_response(raw)
 
         agent_msg = self._make_message(_GENERATOR_ID, "user", raw)
-        await self._persist_messages([user_msg, agent_msg])
-
+        turn = [user_msg, agent_msg]
+        # The closing turn includes its product: a failed extraction stores nothing
+        # either, and resending the same answer runs turn and extraction again.
+        business_context = None
         if response.ready_to_generate and not self._completed:
+            business_context = await self._build_business_context(
+                [*self._messages, *turn]
+            )
+        await self._persist_messages(turn, business_context)
+        if business_context is not None:
             self._completed = True
-            bc = await self._build_business_context()
-            self._session.add(business_context_to_table(bc))
-            await self._session.commit()
 
         return response
 
@@ -219,7 +223,11 @@ class GeneratorInterview:
             created_at=datetime.now(UTC),
         )
 
-    async def _persist_messages(self, messages: list[Message]) -> None:
+    async def _persist_messages(
+        self,
+        messages: list[Message],
+        business_context: BusinessContext | None = None,
+    ) -> None:
         if self._conversation is None:
             raise InterviewError("Interview not started. Call start() first.")
         conversation = Conversation(
@@ -230,6 +238,8 @@ class GeneratorInterview:
         )
         for msg in messages:
             self._session.add(message_to_table(msg))
+        if business_context is not None:
+            self._session.add(business_context_to_table(business_context))
         self._conversation_row = await self._session.merge(
             conversation_to_table(conversation)
         )
@@ -238,11 +248,11 @@ class GeneratorInterview:
         self._conversation = conversation
         self._messages.extend(messages)
 
-    async def _build_business_context(self) -> BusinessContext:
+    async def _build_business_context(self, messages: list[Message]) -> BusinessContext:
         if self._conversation is None:
             raise InterviewError("Interview not started. Call start() first.")
         system = self._loader.get("generator/extract_business_context").content
-        transcript = self._build_transcript()
+        transcript = self._build_transcript(messages)
         raw = await self._client.complete(
             [{"role": "user", "content": transcript}],
             effort=_EXTRACTION_EFFORT,
@@ -270,9 +280,9 @@ class GeneratorInterview:
             ) from exc
         return bc
 
-    def _build_transcript(self) -> str:
+    def _build_transcript(self, messages: list[Message]) -> str:
         parts: list[str] = []
-        for msg in self._messages:
+        for msg in messages:
             if msg.from_agent == "user":
                 parts.append(f"User: {msg.content}")
             elif msg.from_agent == _GENERATOR_ID:
