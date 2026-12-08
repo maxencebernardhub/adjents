@@ -175,6 +175,9 @@ strings in Python source".
   description; under `list[...]` or `| None` both are kept (checked).
 - A correction text sent with a retry is prompt text and lives in a `.md` file; the
   data the code appends to it (the list of validation failures) is not.
+- `extra="forbid"`: a key the schema does not declare is a validation error, as the
+  schema sent states (`additionalProperties: false`); a model inheriting from an
+  output type inherits it (`BusinessContext`).
 - Tests: §12.
 
 ### Agents are data, not code
@@ -377,12 +380,12 @@ two halves of the Generator Agent. `GeneratorInterview` builds it once the inter
 is complete, from the JSON returned by the `generator/extract_business_context`
 prompt, and persists it; `GeneratorOrgGeneration` reads it to generate the org.
 
+Its 15 extracted fields are those of `BusinessContextExtraction`, the output type of
+the extraction call ("LLM output types" above), where their meanings are written;
+`BusinessContext` inherits them and adds the 3 fields the interview sets.
+
 ```python
-class BusinessContext(BaseModel):
-    id: str
-    conversation_id: str                     # the interview Conversation; one
-                                             # context per conversation (UNIQUE
-                                             # in the table)
+class BusinessContextExtraction(BaseModel):  # extra="forbid"; fields described
     business_name: str | None
     founder_name: str
     language: str                            # ISO 639-1, e.g. "fr"
@@ -398,6 +401,12 @@ class BusinessContext(BaseModel):
     autonomy_preference: str                 # what requires human validation
     user_availability: WorkHours | None      # same type as AgentSpec.work_hours
     additional_context: str | None
+
+class BusinessContext(BusinessContextExtraction):
+    id: str
+    conversation_id: str                     # the interview Conversation; one
+                                             # context per conversation (UNIQUE
+                                             # in the table)
     created_at: AwareDatetime
 ```
 

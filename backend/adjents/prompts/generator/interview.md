@@ -49,7 +49,7 @@ spontaneously and do not re-ask for it.
 | `financial_goals` | Revenue target, fixed costs, income expectations |
 | `task_intentions` | High-level task intentions per emerging domain (intent-level, not implementation details) |
 | `autonomy` | Validation preferences — what requires human approval before agents act |
-| `work_hours` | User's availability and work schedule (when agents should run / when user is reachable) |
+| `availability` | User's availability and work schedule (when agents should run / when user is reachable) |
 | `existing_tools` | Tools, apps, and services the user already uses (shapes agent integrations) |
 | `closing` | Three-question closing sequence (see below) |
 
