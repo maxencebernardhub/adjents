@@ -2318,8 +2318,74 @@ Same cycle as 6.2; one `docs(state)` commit per block.
 - `interview.py` 282 → 316 lines; `test_generator_interview.py` 470 → 597, 21 → 26
   tests; 841 → 846 in total.
 
-**Stopped at:** 6.2b done (`404a9d4`, `2852dc7`, `7220aca`). Next: a `/clear` (planned
-between 6.2b and 6.3), then propose the blocks of 6.3.
+### Step 6.3 plan (validated 2026-12-08)
+
+Same cycle as 6.2; one `docs(state)` commit per block. Changes to the order first
+suggested (prompts after the code, texts at the end), each accepted by the user:
+
+- The audit and every prompt decision come first: F93, F97 and F102 may change a
+  field's type or nullability, hence the table, and must be known before the single
+  `SCHEMA_VERSION` bump; the field descriptions are then written once.
+- The org generation change goes into the F92 rename commit: `org_generation.py:212`
+  reads the renamed attribute, so a separate commit would not pass mypy.
+- The D1 rule (`.claude/CLAUDE.md`, ARCHITECTURE §3) precedes the code it governs;
+  the ADR 0012 amendment comes with the retry code it describes.
+- A prompt's field sections leave the `.md` in the commit that moves that call to
+  structured outputs, so a field's meaning never has two sources.
+
+Blocks:
+
+- **6.3.0 — audit and decisions (no code)**: `claude-api` skill, `prompt-audit` of
+  both interview prompts, every claim checked in the docs or the SDK sources.
+  Decisions, schema-related first: F93 (missing founder's name), F97 (shape of
+  `user_availability`), F102 (announced team), the availability item key of
+  `MandatoryItem`; then F94–F96, F103, F104 and each audit recommendation; the split
+  of `interview.py`; the error raised by a failed commit and F105 (recorded here).
+- **6.3.1 — D1 rule in the texts**: `.claude/CLAUDE.md` and ARCHITECTURE §3, wording
+  proposed first. Commit:
+  `docs: put the meaning of LLM output fields in the output types`.
+- **6.3.2 — schema**: `UNIQUE` on `business_contexts.conversation_id`,
+  `SCHEMA_VERSION` 1 → 2, commit:
+  `feat(db): allow one business context per conversation`. Then the F92 rename
+  everywhere it is read or written, org generation's label and rule line included,
+  with a new test of its context message; the version stays 2 and the fingerprint is
+  pinned again (no version 2 database exists outside the branch). Commit:
+  `fix(generator): store the user's availability, not the agents' hours`. Plus any
+  schema change decided in 6.3.0.
+- **6.3.3 — failed commit**: an existing context row makes the closing commit fail;
+  nothing stored, memory unchanged, session usable after `rollback()`. Mutations:
+  memory updated before the commit (survived since 6.2b), no `rollback()`. Commit
+  `fix(interview): roll back the session when a turn's commit fails` (with F105 if
+  decided here).
+- **6.3.4 — output models (D2, D3b/c, D6, D1 points 3–4)**: `MandatoryItem`,
+  `InterviewTurn`, `BusinessContextExtraction` (final descriptions), `BusinessContext`
+  inheriting; tests per output model (descriptions, no developer note, unknown key),
+  the two model checks, the item keys against the `interview.md` table, F89 by
+  probe. Commit:
+  `feat(generator): add the interview turn and extraction output models`.
+- **6.3.5 — structured outputs in the interview (D3a, D4, D5, D7, F79, F82, F83, F87,
+  F88, F91)**: `InterviewNotStartedError`; turns, then extraction, on
+  `complete_structured` (text in `content`, turn state in `metadata`, JSON rebuilt for
+  the replay, one retry with `prompts/generator/output_correction.md`); exact
+  messages and `system` of every call asserted; mutations M1–M3, M6, M7 replayed;
+  the split decided in 6.3.0; smoke script adapted; ADR 0012 amendment (D1, D5, D6,
+  D7), wording proposed first.
+- **6.3.6 — task text of the prompts**: decisions of 6.3.0 applied, frontmatter
+  `version` 2. Commit `feat(prompts): rewrite the interview prompts for Claude 5.5`.
+- **6.3.7 — smoke scenarios (F99–F101)**: `--scenario {alex,fr,noname,closing-no}`,
+  automatic checks, every field printed, `resume()` exercised, F100; checked offline
+  (fake router) and with `mypy --strict`. Commit:
+  `feat(scripts): add interview smoke scenarios with automatic checks`.
+- **6.3.8 — second paid run**: cost re-estimated (price re-checked, schema input
+  overhead), approval first; findings into the walkthrough; 6.3 closed.
+
+Probe (2026-12-08): a commit failing on a constraint raises an `IntegrityError` whose
+message quotes the SQL parameters, i.e. business data (`make_engine` does not set
+`hide_parameters`), and leaves the session in `PendingRollbackError` until
+`rollback()` → F105, recorded in 6.3.0.
+
+**Stopped at:** 6.3 plan validated. Next: block 6.3.0 (prompt audit, then the decision
+session).
 
 ---
 
@@ -2725,6 +2791,8 @@ Branch: `refactor/walkthrough-interview`
   - From 6.2b (2026-12-08): handle a failing commit (`rollback()`; memory already
     updated only after the commit) with a test made possible by the `UNIQUE`
     constraint; decide the split of `interview.py` (316 lines, 300 = review trigger)
+  - Plan validated on 2026-12-08: blocks 6.3.0 (audit and decisions) to 6.3.8 (paid
+    run), see Last session "Step 6.3 plan"
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -3256,3 +3324,4 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-03 | (6.2b-C2) The extraction is part of the closing turn's commit; `reply()` after the conclusion raises `InterviewCompletedError`; completion restored from the `business_contexts` row; `UNIQUE` on its `conversation_id` (6.3) | No stored "concluded without context" state; F85 and F86 fixed by construction; the database enforces one context per interview. Rejected: a public `finish()`, a retry at the next concluding reply |
 | 2026-12-03 | (F101) Interview smoke scenarios with automatic checks in 6.3, turned into an eval in step 10 | A step that fixes a prompt behavior checks it once; reliability across runs and providers needs the step 10 tooling. Rejected: scenarios only, eval only |
 | 2026-12-08 | Project tracking split into five files — `PROJECT_STATE.md` (current state), `docs/history/sessions.md`, `docs/findings.md`, `docs/tech-debt.md`, `docs/decisions/log.md` — in an interlude after the step 6 merge; findings keep their native ids | `PROJECT_STATE.md` reached 3,119 lines, 87 % history; no file gave a status per finding nor a severity or status per debt item. Rejected: restructuring now on the step 6 branch (mixes the PR and its reviews; conflicts with a parallel branch), renumbering the older reviews' ids (breaks existing references) |
+| 2026-12-08 | Step 6.3 plan: prompt audit and every prompt decision first (6.3.0), the D1 rule before the code, schema (`UNIQUE`, F92) before the output models, the failed commit before the structured-outputs rewrite, smoke scenarios then the paid run | Decisions that may change a field (F93, F97, F102) must precede the single `SCHEMA_VERSION` bump; descriptions written once; each rewrite lands on covered code. Rejected: prompts after the code, texts at the end |
