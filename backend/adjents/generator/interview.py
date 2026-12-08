@@ -115,15 +115,19 @@ class GeneratorInterview:
         if self._conversation is None:
             raise InterviewError("Interview not started. Call start() first.")
 
+        # A turn is all or nothing: the user message is stored with the reply, so a
+        # failed call stores nothing and the caller can send the same text again.
         user_msg = self._make_message("user", _GENERATOR_ID, user_message)
-        await self._persist_messages([user_msg])
-
         system = self._loader.get("generator/interview").content
-        raw = await self._call_llm(system, self._build_llm_messages())
+        history = [
+            *self._build_llm_messages(),
+            {"role": "user", "content": user_message},
+        ]
+        raw = await self._call_llm(system, history)
         response = self._parse_response(raw)
 
         agent_msg = self._make_message(_GENERATOR_ID, "user", raw)
-        await self._persist_messages([agent_msg])
+        await self._persist_messages([user_msg, agent_msg])
 
         if response.ready_to_generate and not self._completed:
             self._completed = True
@@ -218,22 +222,21 @@ class GeneratorInterview:
     async def _persist_messages(self, messages: list[Message]) -> None:
         if self._conversation is None:
             raise InterviewError("Interview not started. Call start() first.")
-        new_ids = list(self._conversation.message_ids)
-        for msg in messages:
-            self._messages.append(msg)
-            new_ids.append(msg.id)
-            self._session.add(message_to_table(msg))
-
-        self._conversation = Conversation(
+        conversation = Conversation(
             id=self._conversation.id,
             participant_agents=self._conversation.participant_agents,
-            message_ids=new_ids,
+            message_ids=[*self._conversation.message_ids, *(m.id for m in messages)],
             started_at=self._conversation.started_at,
         )
+        for msg in messages:
+            self._session.add(message_to_table(msg))
         self._conversation_row = await self._session.merge(
-            conversation_to_table(self._conversation)
+            conversation_to_table(conversation)
         )
         await self._session.commit()
+        # Memory follows the database: updated only once the commit succeeded.
+        self._conversation = conversation
+        self._messages.extend(messages)
 
     async def _build_business_context(self) -> BusinessContext:
         if self._conversation is None:

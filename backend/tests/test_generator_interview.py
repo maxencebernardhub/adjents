@@ -244,6 +244,56 @@ async def test_reply_after_resume_writes_the_conversation_without_reading_it(
     assert len(_conversation_reads(statements)) == 0
 
 
+async def test_reply_with_a_failed_llm_call_stores_nothing(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    mock_client.complete = AsyncMock(
+        side_effect=[
+            _AGENT_RESPONSE,
+            LLMRefusalError(model="m", category=None, explanation=None),
+        ]
+    )
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+
+    with pytest.raises(LLMRefusalError):
+        await iv.reply("Evenings, weekdays only.")
+
+    assert len(await _committed(async_session, MessageTable)) == 2
+    (row,) = await _committed(async_session, ConversationTable)
+    assert len(conversation_from_table(row).message_ids) == 2
+
+
+async def test_reply_resent_after_a_failed_call_sends_one_user_turn(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    first = _turn("Q1?")
+    mock_client.complete = AsyncMock(
+        side_effect=[
+            first,
+            LLMRefusalError(model="m", category=None, explanation=None),
+            _turn("Q2?"),
+        ]
+    )
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+    with pytest.raises(LLMRefusalError):
+        await iv.reply("Evenings, weekdays only.")
+
+    await iv.reply("Evenings, weekdays only.")
+
+    assert mock_client.complete.call_args.args[0] == [
+        {"role": "user", "content": "Hello."},
+        {"role": "assistant", "content": first},
+        {"role": "user", "content": "Evenings, weekdays only."},
+    ]
+    assert len(await _committed(async_session, MessageTable)) == 4
+
+
 # --- BusinessContext persistence ---
 
 
