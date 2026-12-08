@@ -25,13 +25,10 @@ from pathlib import Path
 
 from _common import LLM_DEBUG_HELP, configure_llm_logging
 from dotenv import load_dotenv
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import SQLModel, select
-from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel import select
 
-# Register all SQLModel tables before create_all
-import adjents.db.tables  # noqa: F401, E402
 from adjents.db.convert import business_context_from_table
+from adjents.db.engine import create_db_and_tables, make_engine, make_session_factory
 from adjents.db.tables import BusinessContextTable
 from adjents.generator.interview import GeneratorInterview, InterviewError
 from adjents.llm.errors import LLMResponseError
@@ -138,14 +135,14 @@ async def run() -> None:
     print(f"  Model: {client.model}  |  Max turns: {total_turns}")
     _hr("═")
 
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(SQLModel.metadata.create_all)
+    # The production factories: schema version guard, `expire_on_commit=False`.
+    engine = make_engine("sqlite+aiosqlite://")
+    await create_db_and_tables(engine)
 
     prompts_dir = Path(__file__).parent.parent / "adjents" / "prompts"
     loader = PromptLoader(prompts_dir)
 
-    async with AsyncSession(engine) as session:
+    async with make_session_factory(engine)() as session:
         interview = GeneratorInterview(client, loader, session)
 
         try:
