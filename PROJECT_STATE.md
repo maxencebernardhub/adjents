@@ -2384,8 +2384,43 @@ message quotes the SQL parameters, i.e. business data (`make_engine` does not se
 `hide_parameters`), and leaves the session in `PendingRollbackError` until
 `rollback()` → F105, recorded in 6.3.0.
 
-**Stopped at:** 6.3 plan validated. Next: block 6.3.0 (prompt audit, then the decision
-session).
+### Block 6.3.0 — prompt audit and decisions (`74de974`, 2026-12-08)
+
+Details, options and rejected alternatives in the walkthrough, section "6.3.0 — Prompt
+audit and decisions".
+
+- Audit (`claude-api` `prompt-audit`, target `claude-opus-5-5`, claims checked in the
+  docs MCP): 17 prompt findings (A1–A17: 6 high, 7 medium, 4 low) and 4 request-side
+  flags. Both prompts date from 2026-05-22 (Opus 4.7). The JSON-forcing stack and the
+  field sections go with structured outputs (D1, D3, D5); the extraction prompt
+  contradicts itself on inference; the kickoff is called "system" but sent as `user`.
+- Probe: `hide_parameters=True` hides the SQL parameters from an error's message, the
+  values staying on `exc.params`.
+- Decided: F93 A (the name the user chose to be called by, nickname accepted, asked
+  early, required — after the user questioned the first recommendation, a nullable
+  field); F97 A (one `WorkHours` window, days and other windows in
+  `additional_context`); F102 A (no team announced, domains recapped; extended: speak
+  of domains, never of agents); item key `availability`; F94 A (English opening,
+  switch at the user's first message); F96 A (after a "no", question 3 asked again);
+  F95 A (v0.1 limits stated when the topic comes up); F103 B (brief answer when asked,
+  no figure, nothing volunteered); F104 A (plain text, no emoji, prompt rewritten in
+  prose); S C (retry-with-feedback helper in `llm/`); F105 A (`hide_parameters=True`,
+  6.3.3); E C (failed commit: `InterviewCompletedError` when a context exists, else
+  re-raised after `rollback()`); F106 A (routed to 10.1 and 10.2).
+- One question (structured outputs on OpenAI and Google: designed for it, docs-checked
+  in step 4b, verified in 10.2) and two corrections to the presentation (F95 moved out
+  of the planned order without saying so; F102's consequence on agent names found late),
+  recorded in the walkthrough.
+- New findings: F105 (SQL error messages quote business data, 🟠, 6.3.3), F106
+  (thinking blocks never sent back, 🟢, 10.1 / 10.2).
+- Plan changes: no founder change in 6.3.2; 6.3.3 also carries F105 and E; 6.3.5 writes
+  the helper in `llm/`.
+- Routed: the structured availability shape (Technical debt, availability entry); the
+  interface language passed to `start()` (Technical debt, onboarding route entry); the
+  7.3 team-match check removed; 7.3 and 8.5b reuse the `llm/` helper.
+
+**Stopped at:** 6.3.0 done. Next: block 6.3.1 (D1 rule in `.claude/CLAUDE.md` and
+ARCHITECTURE §3, wording proposed first).
 
 ---
 
@@ -2793,6 +2828,8 @@ Branch: `refactor/walkthrough-interview`
     constraint; decide the split of `interview.py` (316 lines, 300 = review trigger)
   - Plan validated on 2026-12-08: blocks 6.3.0 (audit and decisions) to 6.3.8 (paid
     run), see Last session "Step 6.3 plan"
+  - 6.3.0 done on 2026-12-08: audit and decisions F93–F97, F102–F106, item key,
+    split S, failed-commit error E (walkthrough, section "6.3.0")
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -2854,8 +2891,9 @@ Branch: `refactor/walkthrough-org-generation`
   meanings in the output types, task text in the prompt; correction strings
   (`org_generation.py:401, 413`) move to a prompt file; agents default to
   `work_hours = null` unless their role or a constraint the user stated justifies a
-  window, the business context's `user_availability` given as context; check that
-  the team the interview announced matches the generated one
+  window, the business context's `user_availability` given as context; the interview
+  announces no team (6.3.0, F102), so nothing to match; retries go through the `llm/`
+  retry-with-feedback helper written in 6.3.5 (6.3.0, S)
 - [ ] 7.4 Docstrings + comments
 - [ ] 7.5 Spec review (against the 2026-05-22 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -2905,7 +2943,8 @@ Branch: `refactor/walkthrough-team-setup`
   conversation. From step 4b: the extraction returns `dict[str, Any]` today, but a
   `dict` field becomes an object without properties (only `{}` fits) and a
   `JsonValue` / `Any` field raises `ValueError` before the request → explicit fields;
-  same output-model rules as 6.3
+  same output-model rules as 6.3; retry through the `llm/` helper of 6.3.5 (decide
+  whether to reuse `prompts/generator/output_correction.md` or add one under `agent/`)
 - [ ] 8.5c Prompt audit for Claude 5.5 of `agent/intro.md` and
   `extract_agent_adjustments.md` (written for Sonnet 4.6 — e.g.
   `/claude-api prompt-audit`)
@@ -2971,7 +3010,8 @@ Branch: `feat/llm-router` — full `/feature` workflow
     summary) captured at the router; storage and retention; sensitivity rules; reuse
     for evals and for an agent-reasoning UI. From step 6 (F101): turn the interview
     smoke scenarios into an eval — N runs per scenario and per provider, pass rate
-    per check
+    per check. From step 6 (F106): measure with that eval whether sending the thinking
+    blocks back between interview turns improves the interview, at its input-token cost
   - Prompt caching (measure `usage.cache_read_input_tokens` with the traces)
   - Input overhead of structured-output schemas (about 208 input tokens for a
     one-field model, one call in the step 4b probes): measure with the traces
@@ -2987,7 +3027,10 @@ Branch: `feat/llm-router` — full `/feature` workflow
   — Ollama included — shows the schema descriptions to the model (field meanings
   live there); if one does not, its client adds the schema to the prompt; a
   provider that does not enforce `additionalProperties: false` meets
-  `extra="forbid"` and the caller's retry
+  `extra="forbid"` and the caller's retry. From step 6 (F106): decide whether the
+  contract carries thinking blocks back (provider-specific, billed as input); if so,
+  every replayed assistant turn must equal the text the API returned, while the
+  interview rebuilds its JSON (D4): store the raw output or prove the rebuild identical
 - [ ] 10.3 Local models: update Ollama; research recent models suited to 24 GB RAM;
   mini benchmark on Adjents tasks (JSON validity, instruction following, tokens/s);
   choose the embedding model for Chroma; remove unused local models
@@ -3173,7 +3216,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
   by no agent: agents could time blocking questions, approvals and deliverables on it
   (and v0.2 meeting slots); decide how they learn it (global knowledge base, agent
   context message, a user profile read by the loop) → **agent loop / Memory feature**
-  (step 6, F92)
+  (step 6, F92). With it, its shape: one `WorkHours` window today, days and other
+  windows in `additional_context` (step 6.3.0, F97); a structured form (days and
+  windows) once a consumer computes on it
 - `GeneratorInterview` can be used before `start()` / `resume()`
   (`InterviewNotStartedError` from step 6.3): an async factory
   (`await GeneratorInterview.start(...)` returning a ready instance) would make that
@@ -3181,8 +3226,10 @@ Branch: `feat/llm-router` — full `/feature` workflow
   with the onboarding route (step 6, D7)
 - Onboarding route and interview: a failed turn stores nothing (step 6.2b), so the UI
   must keep the user's text for a retry; `resume()` returns nothing, so the route needs
-  a way to learn whether the interview is finished and to get its `BusinessContext` →
-  **FastAPI app** feature, with the onboarding route (step 6, 6.2b-C)
+  a way to learn whether the interview is finished and to get its `BusinessContext`;
+  the route knows the interface language: pass it to `start()` so the opening turn is
+  in the user's language (today it is English, step 6.3.0, F94) → **FastAPI app**
+  feature, with the onboarding route (step 6, 6.2b-C)
 
 ---
 
@@ -3325,3 +3372,11 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-03 | (F101) Interview smoke scenarios with automatic checks in 6.3, turned into an eval in step 10 | A step that fixes a prompt behavior checks it once; reliability across runs and providers needs the step 10 tooling. Rejected: scenarios only, eval only |
 | 2026-12-08 | Project tracking split into five files — `PROJECT_STATE.md` (current state), `docs/history/sessions.md`, `docs/findings.md`, `docs/tech-debt.md`, `docs/decisions/log.md` — in an interlude after the step 6 merge; findings keep their native ids | `PROJECT_STATE.md` reached 3,119 lines, 87 % history; no file gave a status per finding nor a severity or status per debt item. Rejected: restructuring now on the step 6 branch (mixes the PR and its reviews; conflicts with a parallel branch), renumbering the older reviews' ids (breaks existing references) |
 | 2026-12-08 | Step 6.3 plan: prompt audit and every prompt decision first (6.3.0), the D1 rule before the code, schema (`UNIQUE`, F92) before the output models, the failed commit before the structured-outputs rewrite, smoke scenarios then the paid run | Decisions that may change a field (F93, F97, F102) must precede the single `SCHEMA_VERSION` bump; descriptions written once; each rewrite lands on covered code. Rejected: prompts after the code, texts at the end |
+| 2026-12-08 | (F93) The founder's name is the name the user chose to be called by (full name, first name or nickname), asked early, required; the interview does not end without it | A required value the user chose is never invented, and D3c blocks the conclusion without it, as a game's name form does. Rejected: a nullable field (first recommendation, re-examined after the user's question), an extraction rule only |
+| 2026-12-08 | (F97) `user_availability` stays one `WorkHours` window; days and other windows go to `additional_context`; `None` = no regular window | Keeps validation and the agent copy valid until 7.3; no consumer computes on it yet. Rejected: free text (a raw `ValidationError` in org generation before 7.3), a structured list designed before its consumer |
+| 2026-12-08 | (F102) The interview announces no team and speaks of domains, never of agents | Org generation designs the team from the context alone; the recap then matches what it receives; the user reviews each agent right after (ADR 0006). Rejected: a `proposed_team` field, status quo |
+| 2026-12-08 | Interview prompt rules: item key `availability`; English opening, the user's language from their first message (F94); after a "no" to the last closing question, question 3 asked again (F96); v0.1 limits stated when the topic comes up (F95); a brief answer when asked, no figure, no unrequested advice (F103); plain text, no markdown, no emoji (F104) | Each follows the Brief or the role-play where they apply, removes a behavior run 1 showed, and states the reason to the model (docs "Prompting best practices") |
+| 2026-12-08 | (S) The retry-with-feedback of D5 lives in a provider-neutral helper in `llm/`, the correction text passed in; 7.3 and 8.5b reuse it | The one responsibility `interview.py` does not own; one implementation for three callers. Rejected: one module (over the trigger, the policy copied in 7.3), splitting the errors out (cosmetic) |
+| 2026-12-08 | (F105) `make_engine()` sets `hide_parameters=True` | SQL error messages quoted business data (probe); the rule of `hide_input_in_errors` for every caller. Rejected: deferring to the app's logging (the message itself circulates) |
+| 2026-12-08 | (E) A failed interview commit is rolled back; `InterviewCompletedError` when a context now exists for the conversation, else the database error re-raised | The one failure the interview can explain gets its business type; infrastructure errors stay unwrapped, like LLM transport errors. Rejected: re-raise only, wrap everything |
+| 2026-12-08 | (F106) Sending thinking blocks back between turns is measured in 10.1 and decided with the 10.2 contract | Unmeasured benefit, certain input cost, provider-specific contract change; D4's rebuilt JSON then becomes a constraint. Rejected: now in 6.3, never |
