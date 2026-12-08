@@ -2208,6 +2208,23 @@ commit.
 - `interview.py` 244 → 282 lines; `test_generator_interview.py` 330 → 470, 17 → 21
   tests; 837 → 841 in total.
 
+### Question and decision — project tracking files (2026-12-08)
+
+- The user asked where to see every finding with its routing and status, and how
+  the Technical debt is scheduled and prioritized. Checked: findings are tabulated
+  with their target step in `step-4-foundations.md` (F1–F72), the step 4b code review
+  (F73–F78, the only one with a status column) and `step-6-interview.md` (F79–F104);
+  older reviews use other ids (team setup: A / B / N and T / G / D / V; step 5: C / U);
+  no file tracks a status per finding. The 44 Technical debt entries all name a
+  target (≈ 14 a planned step, ≈ 22 a future feature, ≈ 8 a trigger) but carry no
+  severity, no status, and the features have no order since the plan ends at step
+  10. `PROJECT_STATE.md` grew from 548 lines (end of May) to 3,119; 87 % is history
+  (28 Last sessions: 2,156 lines) or finished steps.
+- Decided (options, pros and cons, one example each, recommendation A): an interlude
+  after the step 6 merge, on its own branch, splits project tracking into five files
+  (see Next steps, "Interlude — Project tracking files"); findings keep their native
+  ids, qualified by their source; future reviews continue the F series.
+
 **Stopped at:** 6.2 done (`b233200` … `9786e63`). Next: propose the blocks of 6.2b
 (atomic turn C1, extraction in the closing turn and `InterviewCompletedError` C2;
 F85, F86), then 6.2b → 6.3.
@@ -2615,6 +2632,31 @@ Branch: `refactor/walkthrough-interview`
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
+
+### Interlude — Project tracking files
+
+Branch: `docs/project-tracking`, created after the step 6 merge (decided 2026-12-08).
+Moves are verbatim and checked (no line lost); every status is verified against the
+session notes and the code, never assumed.
+
+- [ ] I.1 Design the two registers: exact columns, status vocabulary (open / fixed
+  `<sha>` / routed to a step / routed TD-nn / accepted), severity scale, native ids
+  qualified by their source (e.g. the team setup code review's B1, step 5's C3)
+- [ ] I.2 `PROJECT_STATE.md` keeps Milestone, Environment, the current step's Last
+  session, Next steps (remaining steps in full, one line per finished step with a
+  link) and pointers; past Last sessions and finished checklists move to
+  `docs/history/sessions.md`; the Decisions log moves to `docs/decisions/log.md`
+- [ ] I.3 `docs/findings.md`: every finding of the walkthroughs and reviews (id,
+  source, short summary, severity, target, status)
+- [ ] I.4 `docs/tech-debt.md`: the Technical debt entries as TD-nn rows (item,
+  severity, target, trigger, source finding, status); findings routed to debt get
+  their TD id
+- [ ] I.5 Write the rules in the `PROJECT_STATE.md` header and `.claude/CLAUDE.md`: at
+  a step's merge its Last session moves to the history and its Next steps entry
+  shrinks to one line; every `docs(state)` commit updates the registers' statuses; a
+  step or feature plan starts by pulling what is routed to it; extending the plan
+  beyond step 10 orders the features (which schedules the debt routed to them)
+- [ ] I.6 PR
 
 ### Step 7 — Walkthrough: Generator Agent org generation
 
@@ -3117,3 +3159,4 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-03 | (6.2b-C1) An interview turn is atomic: user message and reply committed together after a successful call | Same rule as `start()`; a retry sends the same text, which the status quo duplicates in one merged turn (checked). Rejected: commit before the call, a pending state with `retry()` |
 | 2026-12-03 | (6.2b-C2) The extraction is part of the closing turn's commit; `reply()` after the conclusion raises `InterviewCompletedError`; completion restored from the `business_contexts` row; `UNIQUE` on its `conversation_id` (6.3) | No stored "concluded without context" state; F85 and F86 fixed by construction; the database enforces one context per interview. Rejected: a public `finish()`, a retry at the next concluding reply |
 | 2026-12-03 | (F101) Interview smoke scenarios with automatic checks in 6.3, turned into an eval in step 10 | A step that fixes a prompt behavior checks it once; reliability across runs and providers needs the step 10 tooling. Rejected: scenarios only, eval only |
+| 2026-12-08 | Project tracking split into five files — `PROJECT_STATE.md` (current state), `docs/history/sessions.md`, `docs/findings.md`, `docs/tech-debt.md`, `docs/decisions/log.md` — in an interlude after the step 6 merge; findings keep their native ids | `PROJECT_STATE.md` reached 3,119 lines, 87 % history; no file gave a status per finding nor a severity or status per debt item. Rejected: restructuring now on the step 6 branch (mixes the PR and its reviews; conflicts with a parallel branch), renumbering the older reviews' ids (breaks existing references) |
