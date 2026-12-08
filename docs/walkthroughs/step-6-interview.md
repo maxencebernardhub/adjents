@@ -1273,3 +1273,84 @@ Block 6.3.2 of the 6.3 plan, with TDD: the `UNIQUE` constraint of 6.2b-C2 (commi
 | # | File:line | Category | Sev. | Finding → recommendation | Step |
 | --- | --- | --- | :-: | --- | --- |
 | F108 | `test_db_tables.py` (`_VALID_ROWS`) | Missing test | 🟢 | A table class drops an unknown keyword silently (probe b): a misspelt or stale key in a valid test row leaves a nullable column at `None` unnoticed → check each row's keys against its table's columns | 6.3.2 (fixed) |
+
+---
+
+## 6.3.3 — A failed commit (2026-12-08)
+
+Block 6.3.3 of the 6.3 plan, with TDD: F105 (commit `d5d37a8`), then decision E and F109
+(commit `00367a1`).
+
+### Decisions — block 6.3.3 (2026-12-08)
+
+- **Q1 — when E looks for an existing context. Chosen: A** (recommended), only when the
+  failed write carried a business context: only a closing turn can break "one context per
+  conversation". Example: instance 1 concludes, then an ordinary turn of instance 2 fails
+  on a message id collision — A raises the `IntegrityError` naming `messages.id`; B (a
+  `SELECT` after every failure, E to the letter) would raise `InterviewCompletedError`
+  and hide the real cause.
+- **Q2 — one commit or two. Chosen: A** (recommended), two: `fix(db)` for F105, which
+  holds for every caller of the engine, then `fix(interview)`. Rejected: one commit
+  mixing a `db/` rule and an interview fix.
+- **F109 added to the block** (user's approval): same mechanism, one test.
+- **T4 and T5 added** after the mutation run (below), at the user's request.
+
+### F105 — `hide_parameters=True` (`d5d37a8`)
+
+- Red: two `INSERT`s of one `SkillTable` row; the `IntegrityError` message quoted
+  `'SECRET-BUSINESS-DATA'`. Green with one line in `make_engine()`; the test also checks
+  that the message names the constraint and carries SQLAlchemy's "[SQL parameters hidden
+  due to hide_parameters=True]".
+- Docstrings of the module and of `make_engine()`, and the ARCHITECTURE "DB engine
+  setup" sketch, state the rule.
+
+### Decision E and F109 (`00367a1`)
+
+Facts found while turning the tests red:
+
+- A constraint violation surfaces in `merge()`, not in `commit()`: `merge()` starts with
+  an autoflush that sends the pending `INSERT`s ("raised as a result of Query-invoked
+  autoflush"). The commit then sends only the conversation write, and `merge()` is an
+  upsert (6.2-B), so no constraint can fail at the commit. The whole write is guarded,
+  not the commit alone.
+- F109: `start()` set `_conversation` before persisting; a failed first commit left an
+  instance that looked started while nothing was stored.
+
+Code: `start()` passes its conversation to `_persist_messages()`, which now takes the
+base conversation; on failure, `rollback()`, then `InterviewCompletedError` (instance
+marked complete) when the write carried a context and one now exists, else the error
+re-raised; `_conversation`, `_conversation_row` and `_messages` set after the commit only;
+`_context_exists()` shared with `resume()`.
+
+| Test | Red before the fix |
+| --- | --- |
+| A second instance concludes after the first | `IntegrityError` instead of `InterviewCompletedError` |
+| A turn's flush fails (message id taken) | `PendingRollbackError` on the next query |
+| `start()`'s flush fails (F109) | `PendingRollbackError`; the instance looked started |
+| T4 — the COMMIT itself fails (`session.commit` patched, "database is locked") | Green at once (characterization) |
+| T5 — an ordinary turn fails while a context exists | Green at once (characterization) |
+
+Each "session usable" check queries without a rollback first, so a missing `rollback()`
+fails it; the error message of a failed turn does not contain the user's text (F105).
+
+### Mutations — block 6.3.3
+
+| # | Mutation | Result |
+| --- | --- | --- |
+| Ma | Messages added to memory between `merge()` and `commit()` (the 6.2b survivor) | Survived the first three tests (no constraint reaches that line) → killed by T4 |
+| Mb | Conversation set in memory between `merge()` and `commit()` | Same → killed by T4 |
+| Mc | No `rollback()` | Killed by the first three tests |
+| Md | `_completed` not set before `InterviewCompletedError` | Killed (second instance test) |
+| Me | Closing-turn condition removed (Q1) | Survived → killed by T5 |
+| Mf | `start()` sets `_conversation` before persisting | Killed (F109 test) |
+
+The 6.2b survivor "memory updated before the commit" is killed. Tests 864 → 869;
+`interview.py` 316 → 332 lines (split planned in 6.3.5, decision S),
+`test_generator_interview.py` 597 → 776, `engine.py` 252 → 257, `test_db_engine.py`
+407 → 435.
+
+### Findings — block 6.3.3
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F109 | `interview.py:115` (before the fix) | Bug | 🟢 | `start()` set the conversation on the instance before its commit: a failed first commit left an interview that looked started while nothing was stored → set it after the commit | 6.3.3 (fixed) |
