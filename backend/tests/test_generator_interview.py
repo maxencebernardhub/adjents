@@ -1,14 +1,16 @@
 """Tests for generator.interview: GeneratorInterview."""
 
 import json
-from collections.abc import Generator
+from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlmodel import select
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from adjents.db.convert import conversation_from_table
 from adjents.db.tables import BusinessContextTable, ConversationTable, MessageTable
 from adjents.generator.interview import GeneratorInterview, InterviewError
 from adjents.llm.anthropic_client import AnthropicClient
@@ -58,6 +60,27 @@ _EXTRACT_RESPONSE = json.dumps(
     }
 )
 
+
+def _turn(message: str) -> str:
+    """A canned interview turn that does not conclude."""
+    return json.dumps(
+        {"message": message, "ready_to_generate": False, "missing_mandatory_info": []}
+    )
+
+
+async def _committed[T: SQLModel](session: AsyncSession, table: type[T]) -> Sequence[T]:
+    """The rows of `table` that SQLite holds after a commit.
+
+    A read in the writer's session also sees what is only flushed (autoflush) and
+    returns the objects it already holds (identity map), so it cannot prove a
+    commit. The rollback discards what is not committed; `populate_existing`
+    reloads every row from the database.
+    """
+    await session.rollback()
+    query = select(table).execution_options(populate_existing=True)
+    return (await session.exec(query)).all()
+
+
 # --- Fixtures ---
 
 
@@ -86,8 +109,8 @@ def interview(
     mock_client: MagicMock,
     loader: PromptLoader,
     async_session: AsyncSession,
-) -> Generator[GeneratorInterview]:
-    yield GeneratorInterview(mock_client, loader, async_session)
+) -> GeneratorInterview:
+    return GeneratorInterview(mock_client, loader, async_session)
 
 
 # --- start() ---
@@ -105,9 +128,9 @@ async def test_start_creates_conversation_in_db(
     async_session: AsyncSession,
 ) -> None:
     await interview.start()
-    rows = (await async_session.exec(select(ConversationTable))).all()
+    rows = await _committed(async_session, ConversationTable)
     assert len(rows) == 1
-    assert rows[0].participant_agents == '["generator", "user"]'
+    assert conversation_from_table(rows[0]).participant_agents == ["generator", "user"]
 
 
 async def test_start_persists_two_messages(
@@ -115,7 +138,7 @@ async def test_start_persists_two_messages(
     async_session: AsyncSession,
 ) -> None:
     await interview.start()
-    rows = (await async_session.exec(select(MessageTable))).all()
+    rows = await _committed(async_session, MessageTable)
     assert len(rows) == 2
     roles = {r.from_agent for r in rows}
     assert roles == {"user", "generator"}
@@ -143,7 +166,7 @@ async def test_reply_persists_user_and_agent_messages(
 ) -> None:
     await interview.start()
     await interview.reply("Hi, I am Alex.")
-    rows = (await async_session.exec(select(MessageTable))).all()
+    rows = await _committed(async_session, MessageTable)
     # start: 2 messages, reply: 2 more (user + agent)
     assert len(rows) == 4
 
@@ -154,10 +177,9 @@ async def test_reply_updates_conversation_message_ids(
 ) -> None:
     await interview.start()
     await interview.reply("Hi, I am Alex.")
-    rows = (await async_session.exec(select(ConversationTable))).all()
+    rows = await _committed(async_session, ConversationTable)
     assert len(rows) == 1
-    ids = json.loads(rows[0].message_ids)
-    assert len(ids) == 4
+    assert len(conversation_from_table(rows[0]).message_ids) == 4
 
 
 # --- BusinessContext persistence ---
@@ -176,7 +198,7 @@ async def test_reply_ready_to_generate_persists_business_context(
     response = await iv.reply("I am ready to build my team.")
 
     assert response.ready_to_generate is True
-    rows = (await async_session.exec(select(BusinessContextTable))).all()
+    rows = await _committed(async_session, BusinessContextTable)
     assert len(rows) == 1
     assert rows[0].founder_name == "Alex Chen"
 
@@ -194,23 +216,38 @@ async def test_interrupted_interview_no_business_context(
 # --- resume() ---
 
 
-async def test_resume_reloads_conversation_and_messages(
+async def test_resume_then_reply_sends_the_stored_history_in_order(
     mock_client: MagicMock,
     loader: PromptLoader,
     async_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    mock_client.complete = AsyncMock(return_value=_AGENT_RESPONSE)
+    # Decreasing ids: rows sorted by id come back in reverse insertion order, so a
+    # reload that does not follow `message_ids` sends a reordered history.
+    ids = (f"id-{n:04d}" for n in range(9999, 0, -1))
+    monkeypatch.setattr(
+        "adjents.generator.interview.uuid", SimpleNamespace(uuid4=lambda: next(ids))
+    )
+    first, second, third = _turn("Q1?"), _turn("Q2?"), _turn("Q3?")
+    mock_client.complete = AsyncMock(side_effect=[first, second, third])
     iv1 = GeneratorInterview(mock_client, loader, async_session)
     await iv1.start()
-    await iv1.reply("Hi, I am Alex.")
-    conv_id = iv1._conversation.id  # type: ignore[union-attr]
+    await iv1.reply("I am Alex.")
+    (row,) = await _committed(async_session, ConversationTable)
 
     iv2 = GeneratorInterview(mock_client, loader, async_session)
-    await iv2.resume(conv_id)
+    await iv2.resume(row.id)
+    await iv2.reply("I design apps.")
 
-    assert iv2._conversation is not None
-    assert iv2._conversation.id == conv_id
-    assert len(iv2._messages) == 4
+    assert mock_client.complete.call_args.args[0] == [
+        {"role": "user", "content": "Hello."},
+        {"role": "assistant", "content": first},
+        {"role": "user", "content": "I am Alex."},
+        {"role": "assistant", "content": second},
+        {"role": "user", "content": "I design apps."},
+    ]
+    (row,) = await _committed(async_session, ConversationTable)
+    assert len(conversation_from_table(row).message_ids) == 6
 
 
 async def test_resume_unknown_conversation_raises(
@@ -283,7 +320,7 @@ async def test_reply_after_completed_does_not_create_duplicate_business_context(
     await iv.start()
     await iv.reply("Ready.")
     await iv.reply("Still ready.")
-    rows = (await async_session.exec(select(BusinessContextTable))).all()
+    rows = await _committed(async_session, BusinessContextTable)
     assert len(rows) == 1
 
 
