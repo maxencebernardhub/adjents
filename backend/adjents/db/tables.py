@@ -8,10 +8,11 @@ can store. `list[str]` and `dict[str, Any]` fields are stored as JSON text, and
 SQLAlchemy declarative classes, hence the `metadata_json` columns.
 
 Table classes do not validate, not even at construction: only SQL constraints
-(`NOT NULL`, primary key) apply, at commit. Validation happens in the domain
-models. No column has a default value: a field left out of a constructor is
-reported by mypy, and fails at commit with `NOT NULL` unless its column is
-nullable. Columns are nullable exactly where the domain field accepts `None`.
+(`NOT NULL`, primary key, the `UNIQUE` on `business_contexts.conversation_id`)
+apply, at commit. Validation happens in the domain models. No column has a default
+value: a field left out of a constructor is reported by mypy, and fails at commit
+with `NOT NULL` unless its column is nullable. Columns are nullable exactly where
+the domain field accepts `None`.
 
 Place in the flow: the `db/convert/` package builds rows from domain models and
 turns rows back into domain models. The orchestrators add rows to their
@@ -36,8 +37,9 @@ Related ADRs: 0002 (domain models vs tables), 0003 (async SQLite sessions), 0004
 from sqlmodel import Field, SQLModel
 
 # Stored in SQLite's `PRAGMA user_version` (0 = a database created before the
-# guard). 1 = the schema of step 5.
-SCHEMA_VERSION = 1
+# guard). 1 = the schema of step 5; 2 = step 6: one business context per
+# conversation.
+SCHEMA_VERSION = 2
 
 
 class AgentSpecTable(SQLModel, table=True):
@@ -170,12 +172,13 @@ class BlockingQuestionTable(SQLModel, table=True):
 
 
 class BusinessContextTable(SQLModel, table=True):
-    """Row of `business_contexts`, mirroring `BusinessContext`."""
+    """Row of `business_contexts`, mirroring `BusinessContext`; one per interview
+    conversation (`conversation_id` is unique)."""
 
     __tablename__ = "business_contexts"
 
     id: str = Field(primary_key=True)
-    conversation_id: str
+    conversation_id: str = Field(unique=True)
     business_name: str | None
     founder_name: str
     language: str

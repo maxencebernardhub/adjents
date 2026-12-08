@@ -271,6 +271,25 @@ async def test_task_dependencies_are_keyed_by_the_pair(
         await async_session.commit()
 
 
+async def test_business_contexts_allow_one_row_per_conversation(
+    async_session: AsyncSession,
+) -> None:
+    """One interview gives one context: SQLite refuses a second row for the same
+    conversation, whatever the writer; another conversation is accepted."""
+    row = _VALID_ROWS[BusinessContextTable]
+    async_session.add(BusinessContextTable(**row))
+    async_session.add(
+        BusinessContextTable(**{**row, "id": "bc-002", "conversation_id": "conv-002"})
+    )
+    await async_session.commit()
+    async_session.add(BusinessContextTable(**{**row, "id": "bc-003"}))
+    with pytest.raises(
+        IntegrityError,
+        match="UNIQUE constraint failed: business_contexts.conversation_id",
+    ):
+        await async_session.commit()
+
+
 # --- Schema drift (ADR 0002) ---
 
 
@@ -327,8 +346,8 @@ async def test_omitted_required_column_fails_at_commit(
 # The schema version and the sha256 of the table definitions it numbers. A table
 # change fails the test below until SCHEMA_VERSION is bumped and this pair updated.
 _PINNED_SCHEMA = (
-    1,
-    "f9f738ddf4f3ea1bc80ccc7e54976df4165d234eb3eef7d1d19f55256551fdd4",
+    2,
+    "163c7f556b7090422a410ccb1319a34dcb07e802ed168f622bfd928e4e5b28b1",
 )
 
 

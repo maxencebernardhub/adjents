@@ -380,7 +380,9 @@ prompt, and persists it; `GeneratorOrgGeneration` reads it to generate the org.
 ```python
 class BusinessContext(BaseModel):
     id: str
-    conversation_id: str                     # the interview Conversation
+    conversation_id: str                     # the interview Conversation; one
+                                             # context per conversation (UNIQUE
+                                             # in the table)
     business_name: str | None
     founder_name: str
     language: str                            # ISO 639-1, e.g. "fr"
