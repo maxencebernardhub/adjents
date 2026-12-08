@@ -895,3 +895,255 @@ Left for 6.3, as agreed:
   "memory updated before the commit" survives, since no test can make a commit fail.
 - `interview.py` is at 316 lines (300 = review trigger); its split is decided in
   6.3, which rewrites most of the module.
+
+---
+
+## 6.3.0 — Prompt audit and decisions (2026-12-08)
+
+Block 6.3.0 of the validated 6.3 plan: the `claude-api` skill's `prompt-audit` on the two
+interview prompts, then one decision session. No code changed.
+
+### Audit — method and assumptions
+
+- Method: `shared/prompt-audit.md` of the `claude-api` skill (inventory, provenance,
+  pattern scan, report, proposed diff). Claims checked in the official docs ("Prompting
+  best practices", "Prompting Claude Opus 5.5", "Preserved thinking", "Prefix checks on
+  thinking blocks") and in the repository.
+- Scope: `interview.md`, `extract_business_context.md`, and the request-building code
+  (`generator/interview.py`, `llm/anthropic_client.py`). Out of scope: `org_generation.md`
+  (7.3), `agent/*.md` (8.5c).
+- Target model: `claude-opus-5-5` (the router's `_GENERATOR_MODEL`), effort `medium`.
+- Provenance: both prompts written on 2026-05-22 (`75ec85f`, `71e9901`) for Claude Opus
+  4.7; only `model_hint` changed since (`a7e1fa4`, step 3).
+
+### Audit — findings
+
+Confidence: high = documented or contradicted by the repository; medium = documented
+technique or behavior observed in run 1; low = heuristic (flag only).
+
+| # | Location | Finding | Conf. | Outcome |
+| --- | --- | --- | :-: | --- |
+| A1 | `interview.md:15-27`; `interview.py:191-225` | JSON-forcing stack: "without exception… a single valid JSON object", "Produce nothing outside the JSON object", `json.loads` retry loop | High | Structured outputs (D3, D5), 6.3.5 |
+| A2 | `interview.md:23-25, 76` | Field meanings in the prompt | High | Moved to `InterviewTurn` descriptions (D1) |
+| A3 | `extract_business_context.md:13-68` | Output format, hand-written schema, field instructions, defaults | High | Structured outputs + `BusinessContextExtraction` descriptions |
+| A4 | `extract_business_context.md:51-52, 70` | "infer from the delegation discussion" vs "Do not invent or infer" | High | Task text rewritten (H12) |
+| A5 | `interview.md:80` | Kickoff called "system" while sent as `user`; "Hello." written twice | High | Rewritten (H2) |
+| A6 | `interview.md` | v0.1 limits never stated; `:53` "shapes agent integrations" | High | F95 |
+| A7 | `interview.md` | Unrequested legal and tax advice with figures | Medium | F103 |
+| A8 | `interview.md` | Team composition announced | Medium | F102 |
+| A9 | `interview.md:29-33, 78-82` | Opening turn cannot be in the user's language | Medium | F94 |
+| A10 | `interview.md:56-65` | Closing questions quoted in English; "no" unspecified | Medium | F96 |
+| A11 | `interview.md:23` | "plain text" stated negatively, in a markdown-heavy prompt | Medium | F104 |
+| A12 | `interview.md:43` | Founder's name never asked | Medium | F93 |
+| A13 | `interview.md:52`; `extract_business_context.md:60-61` | Availability: two meanings, no days nor windows | Medium | F92, F97, item key |
+| A14 | `interview.md:74` | "Be warm and professional" (generic virtue) | Low | No change |
+| A15 | `interview.md:67-76` | Behavioral bullets without reasons | Low | Absorbed by F104 (prose) |
+| A16 | `extract_business_context.md` | Generator suggestions could be read as facts | Low | One sentence in H12 |
+| A17 | `interview.py:304-316` | Transcript without XML tags | Low | No change |
+
+Request side (group 4): effort explicit, `max_tokens` 16,000 (run 1 maximum 1,747),
+adaptive thinking with summarized display, no prefill, no sampling parameters, `system`
+fixed per conversation. Flags: no refusal fallback (ADR 0012 §5, step 10), no prompt
+caching (10.1), thinking blocks never sent back (F106 below).
+
+### Q&A — structured outputs and other providers
+
+**Q — Do A1–A3 also work if the interview later runs on OpenAI or Google?** Designed for
+it, checked in their docs only, verified in step 10.2. The ADR 0012 amendment (step 4b)
+records that OpenAI and Gemini document the same capability, implemented by their
+clients in step 10. Step 4b docs check: OpenAI strict mode accepts `pattern`, `minimum`
+and `maximum` and requires every field; `pattern` was not found in Gemini's docs. The
+D3c and D5 checks run in Pydantic whatever the provider; D6 turns an unknown key into a
+retried error; D1 implication 7 makes a client add the schema to the prompt when its
+provider does not show descriptions. Not checked at all: Ollama structured outputs
+(the offline case, already a 10.1 contradiction to settle). No new decision.
+
+### F93 — the founder's name
+
+- Facts: `founder_name: str` is required, non-null, `NOT NULL` in the table; the prompt
+  never asks for it (run 1 got it because the scenario volunteered it); its only reader
+  at run time is `org_generation.py:197` (`Founder: …`); D3c blocks the conclusion
+  while an item is missing.
+- Options: A ask the name, field required; B ask the name, field nullable; C extraction
+  rule only.
+- First recommendation B: with a required field, a user who refuses forces an invented
+  value, against the "no invented fact" rule of H12.
+- **The user questioned it**: why not A — games require a name at start, and the user
+  may give a nickname or a first name. Re-examined: B's objection assumed the field
+  holds the user's real full name; defined as "the name the user chose to be called
+  by", a value is never invented, D3c blocks the conclusion without it as a game's form
+  does, and readers keep a non-null name. Residual risk: the model concludes without a
+  name (smoke `noname` checks it). No non-blank constraint: at extraction it could only
+  push the model to invent.
+- **Decided A**: `identity` covers the name the user wants to be called by (full name,
+  first name or nickname) and the business name if any, both asked early with the
+  reason; the interview does not end without the first. Field description: the name the
+  user chose to be called by. `founder_name` not renamed; the column stays `NOT NULL`.
+
+### F97 — the shape of `user_availability`
+
+- Facts: `WorkHours` is one `HH:MM-HH:MM` window; ARCHITECTURE §3 shares it with
+  `AgentSpec` because org generation copies the value into every agent, a copy F92 ends
+  only in 7.3; the only reader is org generation's context message (LLM text); run 1
+  lost "weekdays only"; `None` meant both "always available" and "not discussed", the
+  second impossible at the conclusion (item mandatory, D3c).
+- Options: A one `WorkHours` window, days and other windows in `additional_context`;
+  B free text (no validation; an agent copy before 7.3 would raise a raw
+  `ValidationError` after the paid call); C `list[Window]` (a format designed before any
+  consumer, a nested model behind a `$ref`).
+- **Decided A**: the main recurring window (the one covering most days) in the field;
+  days and other windows in `additional_context`; `None` = no regular window (always
+  available or irregular), details in `additional_context`. Routed: the structured shape
+  joins the Technical debt entry on how agents learn the user's availability.
+
+### F102 — the team announced during the interview
+
+- Facts: run 1 announced two agents while the context listed four domains; org
+  generation receives only the context message built from `BusinessContext`
+  (`org_generation.py:376`), never the transcript; the user reviews each agent right
+  after generation (ADR 0006); the interview collects, org generation designs.
+- Options: A no team announced, the delegated domains recapped; B a `proposed_team`
+  field (team designed twice, schema change, reconciliation in 7.3); C status quo.
+- **Decided A**: no number of agents nor agent names; the recap names the delegated
+  domains, which are what org generation receives. The 7.3 check "the team the
+  interview announced matches the generated one" is removed.
+- **Extension (correction to the presentation)**: found while reading the role-play for
+  F103 — the prompt's guideline example names an agent ("how your Finance agent will be
+  configured", `interview.md:70-71`), and the role-play speaks of "votre agent Finance",
+  "votre agent Commercial". Confirmed by the user: speak of domains, not agents ("the
+  finance side of your team"). The role-play spec stays unchanged (historical example).
+
+### Availability item key of `MandatoryItem`
+
+- Facts: keys name interview topics, not fields (`identity`, `autonomy`, `delegation`);
+  the key appears in `missing_mandatory_info`, in the stored `metadata` (no DDL effect)
+  and in the smoke output; `work_hours` carries the ambiguity F92 removes.
+- Options: A keep `work_hours`; B `availability`; C `user_availability`.
+- **Decided B** (`availability`): the style of the other keys, no reference to working
+  hours.
+
+### F94 — the language of the opening turn
+
+- Facts: `start()` takes no argument and sends the kickoff as a `user` turn, so the
+  opening is written before any user text; the Brief: language from the user's first
+  message, English if ambiguous, "adapt next turn"; the role-play opens in French; no
+  caller knows the user's language today.
+- Options: A English opening saying the user may answer in their language, switch at
+  the user's first message; B a language passed to `start()`; C a first turn asking the
+  language.
+- **Decided A**; B routed to the Technical debt entry on the onboarding route (it knows
+  the interface language).
+
+### F96 — the closing sequence
+
+- Facts: three questions quoted in English, "exact order"; ready only after a positive
+  answer to the third; a "no" and new information unspecified; the "yes" is final
+  (`InterviewCompletedError` since 6.2b; adjustments in team validation, ADR 0006).
+- Options: A after a "no", collect then ask question 3 again; B collect then replay the
+  three questions; C status quo.
+- **Decided A**: questions given by their intent, asked in the interview's language; new
+  information in questions 1–2 taken into account (one follow-up if vague); before
+  question 3, one sentence says the team is generated after the "yes" and each agent is
+  then reviewed; a "not now" leaves the interview open.
+
+### Order of the session (the user's remark)
+
+The user noticed F95 came after F96 while the plan listed "F94–F96". Correction to the
+presentation: the audit summary had moved F95 among the texts to validate without saying
+it departed from the plan. No dependency between the two; F96's decision stands.
+
+### F95 — the v0.1 limits
+
+- Facts: `.claude/CLAUDE.md` "No real-world execution in v0.1"; the prompt never says it
+  and its `existing_tools` row says "shapes agent integrations"; run 1 promised real
+  tools and account connections; the role-play states the limits when the topic comes up
+  (lines 206-208).
+- Options: A state them at least once when answers touch sending, publishing, payments
+  or the user's tools; B also in the opening; C context only.
+- **Decided A**; the `existing_tools` row loses "integrations".
+
+### F103 — legal, tax and financial advice
+
+- Facts: run 1 volunteered figures (social contributions, exclusivity rules, revenue
+  targets); the role-play answers a direct question on the legal status and volunteers a
+  regulatory figure (~77,700 €/year); nothing in Adjents checks a figure; the extraction
+  records the user's statements, not the Generator's suggestions.
+- Options: A no advice, no figure; B a brief general answer when asked, no figure,
+  pointing to the competent source, nothing volunteered; C status quo.
+- **Decided B**, with the reason given to the model: nothing checks a figure and the user
+  may act on it.
+
+### F104 — the format of `message`
+
+- Facts: "plain text" asked negatively in a markdown-heavy prompt; run 1 used bold and
+  emoji; the docs ("Control the format of responses"): say what to do, give the reason,
+  match the prompt's style; no onboarding view exists and no markdown renderer is
+  installed; team setup's `agent/intro.md:28` already asks for plain text.
+- Options: A plain text, stated positively with its reason; B light markdown rendered by
+  the UI; C defer.
+- **Decided A, without emoji**: the `message` description says the chat window shows
+  plain text; the behavior sections of `interview.md` are rewritten in prose, the item
+  table stays a table. Paid run 2 checks it automatically (no `**`, no `#`, no line
+  starting with a dash).
+
+### S — the split of `interview.py`
+
+- Facts: 316 lines; 6.3 removes ≈ 60 and adds ≈ 60, so ≈ 300–320 after 6.3 and
+  ≈ 370–400 after the 6.4 docstrings (estimates); the D5 policy has three planned users
+  (interview, 7.3, 8.5b in `agents/`); ADR 0012: retrying "stays each caller's policy".
+- Options: A one module; B the errors in `generator/interview_errors.py`; C the retry
+  helper in `llm/`; D B and C.
+- **Decided C**: a provider-neutral retry-with-feedback helper in `llm/` (the correction
+  text passed in, no prompt loading there), with its own test file; `interview.py` keeps
+  one responsibility (≈ 325–355 lines after 6.4); 7.3 and 8.5b reuse it; the ADR 0012
+  amendment states that callers opt into it.
+
+### F105 — SQL errors quoting user data
+
+- Probes (scratchpad): `make_engine()` calls `create_async_engine(async_url)` only
+  (`db/engine.py:142`); a failed commit raises an `IntegrityError` whose message quotes
+  the SQL parameters, i.e. business data, and leaves the session in
+  `PendingRollbackError` until `rollback()`; with `hide_parameters=True` the message
+  names the constraint only ("UNIQUE constraint failed: messages.id") plus "[SQL
+  parameters hidden due to hide_parameters=True]", the values staying on `exc.params`.
+- Options: A `hide_parameters=True` in `make_engine()` now; B route to the FastAPI app's
+  logging; C status quo.
+- **Decided A**, in block 6.3.3, with a test in `test_db_engine.py`: the rule of
+  `hide_input_in_errors`, for every caller of the engine.
+
+### E — the error of a failed commit in the interview
+
+- Facts: memory is updated only after a successful commit (6.2b); the `UNIQUE`
+  constraint fails when two instances of one conversation both conclude; other failures
+  are infrastructure, like the LLM transport errors that propagate unwrapped; matching
+  SQLite's message text would be brittle.
+- Options: A rollback, re-raise unchanged; B rollback, wrap everything in an
+  `InterviewPersistenceError`; C rollback, then `InterviewCompletedError` when a context
+  now exists for the conversation (one `SELECT`, failure path only), else re-raise.
+- **Decided C**. Tests in 6.3.3: an existing context gives `InterviewCompletedError`,
+  nothing stored, the session usable, the instance marked complete; another commit
+  failure gives a rollback, unchanged memory and the error propagated.
+
+### F106 — thinking blocks never sent back
+
+- Facts (docs "Preserved thinking", "Prefix checks on thinking blocks"): Claude can build
+  on its earlier reasoning when the thinking blocks are sent back, billed as input; the
+  neutral contract (ADR 0012) carries text only, so each turn starts without it; sending
+  blocks back requires every earlier assistant turn exactly as returned, while D4
+  rebuilds the JSON; the benefit is unmeasured.
+- Options: A route to step 10 (measure with the scenario eval, decide the contract with
+  `LLMClient`); B implement in 6.3; C never send them back.
+- **Decided A**, with the constraint on D4 recorded in 10.2.
+
+### Findings — block 6.3.0
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F105 | `db/engine.py:142` | Security (data) | 🟠 | SQL error messages quote the statement's parameters (business data) → `hide_parameters=True` in `make_engine()` | 6.3.3 |
+| F106 | `llm/anthropic_client.py` (`_extract_text`), `generator/interview.py` (`_build_llm_messages`) | LLM contract | 🟢 | Thinking blocks are never sent back, so each turn loses the earlier reasoning → measure, then decide the contract; replayed turns must then equal the returned text (D4) | 10.1, 10.2 |
+
+### End of block 6.3.0 (2026-12-08)
+
+Every finding routed to 6.3 has a decision. Changes to the 6.3 plan: 6.3.2 has no
+founder change (F93 A); 6.3.3 also carries F105 and E; 6.3.5 writes the retry helper in
+`llm/` (S); the prompt texts follow F93–F97, F102–F104 and the audit (H2, H12).
