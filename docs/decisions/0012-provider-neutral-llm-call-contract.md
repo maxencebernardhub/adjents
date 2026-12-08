@@ -214,3 +214,53 @@ never retried or wrapped — retry loops cover invalid output only.
 accept only the `user` and `assistant` roles. Any other role, `system` included,
 raises `ValueError` before any request, naming the role and its index, never the
 content; the system prompt goes through `system`.
+
+### 2026-12-08 — LLM output types and retrying invalid output (step 6.3)
+
+**1. Where the text an LLM reads lives.** An output type's class docstring and field
+descriptions reach the model through the schema (amendment of 2026-11-30, point 1), so
+they are written for the model and carry the meaning of the data. The boundary: the
+shape and meaning of what an LLM produces live in its output types (a class docstring
+written for the model, a description on every field, the `Literal` aliases they use);
+the task (instructions, examples, the correction sent with a retry) lives in the `.md`
+prompts. Conventions in ARCHITECTURE §3, "LLM output types"; their tests in §12.
+
+**2. Output types refuse unknown keys.** They set `extra="forbid"`: the validator
+enforces what the schema sent declares (`additionalProperties: false`). Anthropic's
+constrained decoding cannot produce an undeclared key; with a provider that does not
+enforce the schema (step 10), such a key raises `LLMOutputValidationError`, which the
+retry below handles.
+
+**3. One retry with feedback, through a shared helper.** `complete_structured()` still
+makes one call. `complete_structured_with_retry()` (`adjents/llm/retry.py`) is the retry
+policy a caller opts into: when the complete reply fails validation, it calls once more
+with the same arguments and the conversation extended by the invalid reply
+(`LLMOutputValidationError.output`) as an `assistant` turn, then a `user` turn holding a
+correction text followed by one `- location: message` line per failure (Pydantic's
+message, without the input value; `(root)` for the reply as a whole). Two attempts at
+most; nothing the retry adds is returned or stored. The correction text is prompt text:
+the caller loads it from a prompt file and passes it in, so `llm/` loads no prompt. The
+helper catches `LLMOutputValidationError` only: refusals, truncations, other unusable
+responses and errors raised before the request are never retried, at either attempt
+(§4 holds). One retry, because with constrained decoding only the rules outside the
+schema can fail (model validators, `pattern`, custom checks), rarely and precisely;
+after feedback naming each failure, a third paid call adds little.
+
+**4. The final error is not wrapped.** After the second attempt the
+`LLMOutputValidationError` propagates as the client raised it, like the errors of §4.
+Callers do not wrap it into their own error types, which report their own failures only
+(for the interview, `InterviewError` and its subclasses). Its message names the
+failing locations and error types, never a value.
+
+**5. Correction of the 2026-11-30 point 2.** The Generator interview no longer has a
+JSON retry loop: its turns and its business context extraction go through
+`complete_structured()` and the helper, with `generator/output_correction` as the
+correction text. Org generation, team setup and reconfiguration keep their loops on
+`complete()`, which point 2 still describes, until steps 7.3 and 8.5b move them to the
+helper.
+
+Rejected: descriptions kept in the prompts with the docstring removed from the schema
+(two places for a field's meaning); `extra="ignore"` (an unknown key dropped silently,
+a validator laxer than the schema); no retry, or three attempts; replacing an invalid
+`user_availability` by `null` (silently changes the meaning); wrapping the final error
+into `InterviewError` (callers lose the uniform LLM error family).
