@@ -1147,3 +1147,73 @@ it departed from the plan. No dependency between the two; F96's decision stands.
 Every finding routed to 6.3 has a decision. Changes to the 6.3 plan: 6.3.2 has no
 founder change (F93 A); 6.3.3 also carries F105 and E; 6.3.5 writes the retry helper in
 `llm/` (S); the prompt texts follow F93–F97, F102–F104 and the audit (H2, H12).
+
+---
+
+## 6.3.1 — The D1 rule in the texts (2026-12-08)
+
+Block 6.3.1 of the 6.3 plan: the rule "No prompt strings in Python source" rewritten along
+the D1 boundary before the output models of 6.3.4 exist. Commit `4042ec6`; no behavior
+changed (two code comments corrected, F107).
+
+### Where the rule is stated (grep of `.claude/`, `docs/`, `backend/`, READMEs)
+
+| Place | Outcome |
+| --- | --- |
+| `.claude/CLAUDE.md`, "What NOT to do" | Rewritten: task text in the `.md` prompts, data meaning in the output types |
+| ARCHITECTURE §3, `Literal` convention bullet | Exception sentence replaced by a pointer to a new paragraph "LLM output types" |
+| ARCHITECTURE §9, opening | One sentence: the meaning of LLM-produced data is not prompt text (§3) |
+| ARCHITECTURE §12, Backend | New bullet: the two tests per output type |
+| `prompts/loader.py` module docstring | Unchanged: "prompts" there means task text, still true |
+| Interview and org generation specs; reviews of 2026-10-29 and 2026-12-01 | Historical, unchanged |
+| Decisions log, 2026-12-02 line | Historical; superseded by the D1 line of 2026-12-03 |
+
+No production code calls `complete_structured()` yet, so no output type exists; the only
+LLM text in Python today is the description of `TaskPriority`, `TaskComplexity` and
+`ReasoningTier`, plus retry correction strings that break the old rule as well as the new
+one (routed below). The `Attributes:` convention is stated only in the Decisions log
+(2026-10-29); the exception for output types is now in ARCHITECTURE §3.
+
+### Probe — field and alias descriptions (`anthropic` 2.1.0, `transform_schema`)
+
+| Field type | Schema sent |
+| --- | --- |
+| `A` (the described alias alone) | The field description replaces the alias description |
+| `list[A]` | Both kept: the field's on the array, the alias's on `items` |
+| `A \| None` | Both kept: the field's next to `anyOf`, the alias's inside it |
+
+### Decisions — block 6.3.1 (2026-12-08)
+
+Wording proposed in English, approved by the user as proposed.
+
+- **Where the two tests per output type live — A, §12** (recommended), with "Tests: §12"
+  in §3. Rejected: §3 (mixes model conventions and test strategy), `.claude/CLAUDE.md`
+  (kept short; would duplicate ARCHITECTURE).
+- **The reference — A, "ARCHITECTURE §3; ADR 0012"** (recommended): ADR 0012 exists, its
+  2026-11-30 amendment already says the docstring and field descriptions reach the
+  model, and its 6.3.5 amendment will add the decision without another edit of the
+  references. Rejected: §3 alone then an edit in 6.3.5 (an edit to remember in two
+  files), the Decisions log (moves to `docs/decisions/log.md` in the interlude).
+- **F107 — A, fixed in the same commit** (recommended): `tasks/models.py` and
+  `agents/models.py` comments now forbid a field description only on a field typed by
+  the alias alone. Rejected: routing to 7.4 / 8.7 (6.3.4 would read a comment forbidding
+  the description `list[MandatoryItem]` needs), leaving them.
+- Approved addition: a field description also says what `None` means for a nullable
+  field (follows the F93 and F97 descriptions; no earlier decision stated it).
+
+### Findings — block 6.3.1
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F107 | ARCHITECTURE §3; `tasks/models.py:43-44`; `agents/models.py:107` | Documentation | 🟢 | "A field using an alias adds no description" is too broad: only a field typed by the alias alone loses it (probe); `list[MandatoryItem]` needs its own → state the exact case | 6.3.1 (fixed) |
+
+### Routed — block 6.3.1
+
+- Python retry correction strings: `interview.py:208` → 6.3.5 (planned);
+  `org_generation.py:390, 401, 414` → 7.3 (its item cited 401 and 413 only);
+  `team_setup.py:707`, `reconfiguration.py:134` → 8.5b, named in its item.
+- ARCHITECTURE §3 `BusinessContext` ("from the JSON returned by the prompt", the sketch)
+  → 6.3.4 / 6.3.5 with D2 and structured outputs; its copy-into-agents lines → 6.3.2
+  (planned).
+- D6 (`extra="forbid"`) is in no ARCHITECTURE convention → one bullet in "LLM output
+  types" in the 6.3.4 commit, with the code it describes.
