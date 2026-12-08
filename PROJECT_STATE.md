@@ -2502,9 +2502,39 @@ Details in the walkthrough, section "6.3.4 — Output models".
 - Sizes: `generator/models.py` 81 → 228, `test_models_generator.py` 151 → 320. Tests
   869 → 885.
 
-**Stopped at:** 6.3.4 done. Next: block 6.3.5 (structured outputs in the interview: the
-`llm/` retry helper, `InterviewNotStartedError`, turns then extraction on
-`complete_structured`, the ADR 0012 amendment).
+### Block 6.3.5 — structured outputs in the interview (`742edf5` to `b0bff60`, 2026-12-08)
+
+Details in the walkthrough, section "6.3.5 — Structured outputs in the interview".
+
+- Decided (each recommendation approved): the helper takes the client, two attempts
+  fixed by the code, feedback lines `- location: message` with `error_location()` made
+  public (Q1); the replay as `model_dump_json()`, one literal test (Q2); four code
+  commits then the ADR amendment, after the extraction (Q3, departure from the plan's
+  letter, stated); the `InterviewError` docstring in the extraction commit (Q4).
+- Probes: `json.dumps` escapes accents and adds spaces where `model_dump_json()` does
+  not; a turn rebuilds identically from `content` and `metadata`; an equal start and
+  end of `user_availability` gives a short "Value error" message.
+- `742edf5`: `complete_structured_with_retry()` in `llm/retry.py`; red 11 of 11 against
+  a stub, 9 mutations killed. `ab63128`: `InterviewNotStartedError`; 3 killed.
+- `46f3be5`: turns on `complete_structured()`, `start()` and `reply()` return
+  `InterviewTurn`, text in `content` and state in `metadata` (D4), the replay rebuilt;
+  `generator/output_correction.md` (with a `# Output correction` heading for MD041,
+  after the user questioned a lint exception for all prompts); "Output format" out of
+  `interview.md`; smoke script adapted, run offline. 35 reds, 11 mutations killed.
+- `a49efea`: the extraction on `complete_structured()`, `BusinessContext` built from
+  `BusinessContextExtraction` (D2); four field sections out of
+  `extract_business_context.md`; `InterviewError` never raised itself. 12 reds, 9
+  mutations killed. 6.1's M1, M2, M3, M6, M7 all killed.
+- `b0bff60`: ADR 0012 amended (D1, D5, D6, D7, the helper; corrects the 2026-11-30
+  point 2).
+- Fixed: F79, F82, F83, F87, F88, F91. No new finding (next: F110).
+- Sizes: `interview.py` 332 → 319 (above the 300 trigger, routed to 6.4),
+  `test_generator_interview.py` 776 → 1,096, `retry.py` new 98, `test_llm_retry.py`
+  new 213, `interview.md` 82 → 68, `extract_business_context.md` 70 → 13. Tests
+  885 → 904.
+
+**Stopped at:** 6.3.5 done. Next: block 6.3.6 (task text of the interview prompts: the
+6.3.0 decisions, behavior sections in prose, frontmatter `version: 2`).
 
 ---
 
@@ -2927,7 +2957,12 @@ Branch: `refactor/walkthrough-interview`
   - 6.3.4 done on 2026-12-08 (`cfb73f1`): `MandatoryItem`, `InterviewTurn`,
     `BusinessContextExtraction`, `BusinessContext` inheriting it, `extra="forbid"`;
     F89 fixed by the type
+  - 6.3.5 done on 2026-12-08 (`742edf5`, `ab63128`, `46f3be5`, `a49efea`, `b0bff60`):
+    `llm/retry.py` helper, `InterviewNotStartedError`, turns and extraction on
+    structured outputs, ADR 0012 amended; F79, F82, F83, F87, F88, F91 fixed
 - [ ] 6.4 Docstrings + comments
+  - From 6.3.5: `interview.py` is at 319 lines (300 = review trigger, ≈ 360 expected
+    with the docstrings): check that it still holds one responsibility
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
 
@@ -3485,3 +3520,6 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-08 | (6.3.3, Q1) A failed interview write raises `InterviewCompletedError` only when it carried a business context and one now exists for the conversation; any other failure is re-raised after the rollback | Only a closing turn can break "one context per conversation"; checking after every failure would report an unrelated error (a message id collision) as a completed interview. Rejected: a `SELECT` after every failure (decision E to the letter) |
 | 2026-12-08 | (F109) `start()` sets the conversation on the instance only after its commit | A failed first commit left an interview that looked started while nothing was stored. Same rule as the rest of the memory (6.2b) |
 | 2026-12-08 | (6.3.4) An output type's test flags as a developer note any description holding `Attributes:`, `Args:`, `Returns:`, `Raises:`, `ADR`, `.py` or a backtick, at any depth of the schema sent | Google-style sections and code references mark text written for developers; the LLM-facing texts use none of them, so the check needs no list of allowed words |
+| 2026-12-08 | (6.3.5, Q1) `complete_structured_with_retry()` takes the client and the same arguments as `complete_structured()` plus the correction text; two attempts fixed by the code; the retry's `user` turn is the correction then one `- location: message` line per failure | mypy checks every argument; the 10.2 protocol changes one annotation; D5's reason holds for every caller, and a default would be the silent value ADR 0012 avoids. Rejected: a call function per caller, an `attempts` argument |
+| 2026-12-08 | (6.3.5, Q2) A Generator turn is replayed as `model_dump_json()` of the turn rebuilt from `content` and `metadata` | The type serializes itself, fields in model order, accents unescaped (checked). Rejected: `json.dumps` (`\u00e9` sent back, more tokens), `json.dumps(ensure_ascii=False)` (a second definition of the form) |
+| 2026-12-08 | (6.3.5) A correction prompt starts with a `#` heading like the other prompts, rather than a markdownlint exception | MD041 keeps protecting every prompt; the heading costs little and marks the message as not the user's. Rejected: disabling MD041 for `prompts/` (first recommendation, re-examined after the user's question), accepting the warning |
