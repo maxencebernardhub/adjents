@@ -18,7 +18,7 @@ from adjents.db.convert import (
     message_from_table,
     message_to_table,
 )
-from adjents.db.tables import ConversationTable, MessageTable
+from adjents.db.tables import BusinessContextTable, ConversationTable, MessageTable
 from adjents.generator.models import BusinessContext
 from adjents.llm.anthropic_client import AnthropicClient
 from adjents.llm.types import Effort
@@ -75,6 +75,18 @@ class ConversationCorruptedError(InterviewError):
         self.missing_message_ids = missing_message_ids
 
 
+class InterviewCompletedError(InterviewError):
+    """The interview is complete (its business context exists): no reply accepted.
+
+    Attributes:
+        conversation_id: The completed conversation.
+    """
+
+    def __init__(self, *, conversation_id: str) -> None:
+        super().__init__(f"Interview {conversation_id!r} is complete.")
+        self.conversation_id = conversation_id
+
+
 class GeneratorInterview:
     def __init__(
         self,
@@ -114,6 +126,8 @@ class GeneratorInterview:
     async def reply(self, user_message: str) -> InterviewResponse:
         if self._conversation is None:
             raise InterviewError("Interview not started. Call start() first.")
+        if self._completed:
+            raise InterviewCompletedError(conversation_id=self._conversation.id)
 
         # A turn is all or nothing: the user message is stored with the reply, so a
         # failed call stores nothing and the caller can send the same text again.
@@ -131,7 +145,7 @@ class GeneratorInterview:
         # The closing turn includes its product: a failed extraction stores nothing
         # either, and resending the same answer runs turn and extraction again.
         business_context = None
-        if response.ready_to_generate and not self._completed:
+        if response.ready_to_generate:
             business_context = await self._build_business_context(
                 [*self._messages, *turn]
             )
@@ -161,6 +175,13 @@ class GeneratorInterview:
             raise ConversationCorruptedError(
                 conversation_id=conversation_id, missing_message_ids=missing
             )
+        # Complete once its business context exists (one per interview).
+        context = await self._session.exec(
+            select(BusinessContextTable.id).where(
+                BusinessContextTable.conversation_id == conversation_id
+            )
+        )
+        self._completed = context.first() is not None
         self._conversation = conversation
         self._conversation_row = row
         self._messages = [

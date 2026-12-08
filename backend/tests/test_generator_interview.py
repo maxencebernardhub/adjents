@@ -19,6 +19,7 @@ from adjents.generator.interview import (
     ConversationCorruptedError,
     ConversationNotFoundError,
     GeneratorInterview,
+    InterviewCompletedError,
     InterviewError,
 )
 from adjents.llm.anthropic_client import AnthropicClient
@@ -508,26 +509,49 @@ async def test_build_business_context_invalid_fields_raises_interview_error(
         await iv.reply("I am ready.")
 
 
-async def test_reply_after_completed_does_not_create_duplicate_business_context(
+async def test_reply_after_the_conclusion_raises_without_an_llm_call(
     mock_client: MagicMock,
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
     mock_client.complete = AsyncMock(
-        side_effect=[
-            _AGENT_RESPONSE,
-            _DONE_RESPONSE,
-            _EXTRACT_RESPONSE,
-            _DONE_RESPONSE,
-            _EXTRACT_RESPONSE,
-        ]
+        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, _EXTRACT_RESPONSE]
     )
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     await iv.reply("Ready.")
-    await iv.reply("Still ready.")
-    rows = await _committed(async_session, BusinessContextTable)
-    assert len(rows) == 1
+    (row,) = await _committed(async_session, ConversationTable)
+
+    with pytest.raises(InterviewCompletedError) as excinfo:
+        await iv.reply("One more thing.")
+
+    assert excinfo.value.conversation_id == row.id
+    assert mock_client.complete.call_count == 3
+    assert len(await _committed(async_session, BusinessContextTable)) == 1
+
+
+async def test_reply_after_resuming_a_completed_interview_raises(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    mock_client.complete = AsyncMock(
+        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, _EXTRACT_RESPONSE]
+    )
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+    await iv.reply("Ready.")
+    (row,) = await _committed(async_session, ConversationTable)
+    # A resume happens in a new session: drop every object the first instance holds.
+    async_session.expunge_all()
+    resumed = GeneratorInterview(mock_client, loader, async_session)
+    await resumed.resume(row.id)
+
+    with pytest.raises(InterviewCompletedError):
+        await resumed.reply("One more thing.")
+
+    assert mock_client.complete.call_count == 3
+    assert len(await _committed(async_session, BusinessContextTable)) == 1
 
 
 # --- LLM call contract (ADR 0012) ---
