@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy import event
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -552,6 +553,184 @@ async def test_reply_after_resuming_a_completed_interview_raises(
 
     assert mock_client.complete.call_count == 3
     assert len(await _committed(async_session, BusinessContextTable)) == 1
+
+
+# --- Failed commit ---
+
+
+def _taken_message(message_id: str) -> MessageTable:
+    """A stored message whose id the next interview message will reuse."""
+    return MessageTable(
+        id=message_id,
+        from_agent="user",
+        to_agent="generator",
+        content="Earlier message.",
+        metadata_json="{}",
+        parent_message_id=None,
+        created_at="2026-12-08T10:00:00+00:00",
+    )
+
+
+async def test_closing_reply_after_another_instance_concluded_raises_completed(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    """Two instances of one conversation both conclude: the database refuses the
+    second context, the turn is rolled back and the instance becomes complete."""
+    mock_client.complete = AsyncMock(
+        side_effect=[
+            _AGENT_RESPONSE,
+            _DONE_RESPONSE,
+            _EXTRACT_RESPONSE,
+            _DONE_RESPONSE,
+            _EXTRACT_RESPONSE,
+        ]
+    )
+    first = GeneratorInterview(mock_client, loader, async_session)
+    await first.start()
+    (row,) = await _committed(async_session, ConversationTable)
+    second = GeneratorInterview(mock_client, loader, async_session)
+    await second.resume(row.id)
+    await first.reply("Ready.")
+
+    with pytest.raises(InterviewCompletedError):
+        await second.reply("Ready too.")
+
+    # No rollback before this query: it fails unless the interview rolled back.
+    assert len((await async_session.exec(select(MessageTable))).all()) == 4
+    with pytest.raises(InterviewCompletedError):
+        await second.reply("One more thing.")
+    assert mock_client.complete.call_count == 5
+    assert len(await _committed(async_session, BusinessContextTable)) == 1
+    (row,) = await _committed(async_session, ConversationTable)
+    assert len(conversation_from_table(row).message_ids) == 4
+
+
+async def test_reply_with_a_failed_commit_rolls_back_and_keeps_memory(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A commit failing for another reason (a message id already taken) is rolled
+    back and re-raised; nothing of the turn is stored or kept in memory, so the
+    same text can be sent again."""
+    first = _turn("Q1?")
+    mock_client.complete = AsyncMock(side_effect=[first, _turn("Q2?"), _turn("Q2?")])
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+    async_session.add(_taken_message("taken"))
+    await async_session.commit()
+    ids = iter(["taken", "id-a", "id-b", "id-c"])
+    monkeypatch.setattr(
+        "adjents.generator.interview.uuid", SimpleNamespace(uuid4=lambda: next(ids))
+    )
+
+    with pytest.raises(IntegrityError) as exc_info:
+        await iv.reply("Evenings, weekdays only.")
+    assert "Evenings, weekdays only." not in str(exc_info.value)
+
+    # No rollback before this query: it fails unless the interview rolled back.
+    assert len((await async_session.exec(select(MessageTable))).all()) == 3
+    await iv.reply("Evenings, weekdays only.")
+    assert mock_client.complete.call_args.args[0] == [
+        {"role": "user", "content": "Hello."},
+        {"role": "assistant", "content": first},
+        {"role": "user", "content": "Evenings, weekdays only."},
+    ]
+    assert len(await _committed(async_session, MessageTable)) == 5
+    (row,) = await _committed(async_session, ConversationTable)
+    assert len(conversation_from_table(row).message_ids) == 4
+
+
+async def test_start_with_a_failed_commit_leaves_the_interview_unstarted(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing stored, nothing started: `reply()` is refused before any LLM call,
+    and `start()` can be called again on the same session."""
+    async_session.add(_taken_message("taken"))
+    await async_session.commit()
+    ids = iter(["conv-1", "taken", "id-a", "conv-2", "id-b", "id-c"])
+    monkeypatch.setattr(
+        "adjents.generator.interview.uuid", SimpleNamespace(uuid4=lambda: next(ids))
+    )
+    iv = GeneratorInterview(mock_client, loader, async_session)
+
+    with pytest.raises(IntegrityError):
+        await iv.start()
+
+    with pytest.raises(InterviewError, match="not started"):
+        await iv.reply("Hello?")
+    assert mock_client.complete.call_count == 1
+    await iv.start()
+    assert len(await _committed(async_session, ConversationTable)) == 1
+    assert len(await _committed(async_session, MessageTable)) == 3
+
+
+async def test_reply_whose_commit_fails_keeps_memory_and_the_stored_conversation(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The COMMIT itself can fail (SQLite's "database is locked" while another
+    process writes) after `merge()` flushed the turn's rows: the rollback undoes
+    them, and memory stays as it was. No constraint reaches this path, hence the
+    patched commit."""
+    first = _turn("Q1?")
+    mock_client.complete = AsyncMock(side_effect=[first, _turn("Q2?"), _turn("Q2?")])
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+    locked = OperationalError("COMMIT", None, Exception("database is locked"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(async_session, "commit", AsyncMock(side_effect=locked))
+        with pytest.raises(OperationalError):
+            await iv.reply("Evenings, weekdays only.")
+
+    # No rollback before this query: it fails unless the interview rolled back.
+    assert len((await async_session.exec(select(MessageTable))).all()) == 2
+    await iv.reply("Evenings, weekdays only.")
+    assert mock_client.complete.call_args.args[0] == [
+        {"role": "user", "content": "Hello."},
+        {"role": "assistant", "content": first},
+        {"role": "user", "content": "Evenings, weekdays only."},
+    ]
+    assert len(await _committed(async_session, MessageTable)) == 4
+    (row,) = await _committed(async_session, ConversationTable)
+    assert len(conversation_from_table(row).message_ids) == 4
+
+
+async def test_ordinary_reply_failing_while_a_context_exists_raises_the_db_error(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a closing turn can break "one context per conversation": another
+    failure is not reported as a completed interview, even once a context exists."""
+    mock_client.complete = AsyncMock(
+        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, _EXTRACT_RESPONSE, _turn("Q?")]
+    )
+    first = GeneratorInterview(mock_client, loader, async_session)
+    await first.start()
+    (row,) = await _committed(async_session, ConversationTable)
+    second = GeneratorInterview(mock_client, loader, async_session)
+    await second.resume(row.id)
+    await first.reply("Ready.")
+    async_session.add(_taken_message("taken"))
+    await async_session.commit()
+    ids = iter(["taken", "id-a"])
+    monkeypatch.setattr(
+        "adjents.generator.interview.uuid", SimpleNamespace(uuid4=lambda: next(ids))
+    )
+
+    with pytest.raises(IntegrityError, match="messages.id"):
+        await second.reply("Not quite ready.")
 
 
 # --- LLM call contract (ADR 0012) ---

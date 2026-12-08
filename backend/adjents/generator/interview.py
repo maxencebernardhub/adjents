@@ -112,7 +112,8 @@ class GeneratorInterview:
         )
         response = self._parse_response(raw)
 
-        self._conversation = Conversation(
+        # Not set on the instance yet: the interview starts once the commit succeeded.
+        conversation = Conversation(
             id=str(uuid.uuid4()),
             participant_agents=[_GENERATOR_ID, "user"],
             message_ids=[],
@@ -120,7 +121,7 @@ class GeneratorInterview:
         )
         kickoff_msg = self._make_message("user", _GENERATOR_ID, kickoff)
         agent = self._make_message(_GENERATOR_ID, "user", raw)
-        await self._persist_messages([kickoff_msg, agent])
+        await self._persist_messages(conversation, [kickoff_msg, agent])
         return response.message
 
     async def reply(self, user_message: str) -> InterviewResponse:
@@ -149,7 +150,7 @@ class GeneratorInterview:
             business_context = await self._build_business_context(
                 [*self._messages, *turn]
             )
-        await self._persist_messages(turn, business_context)
+        await self._persist_messages(self._conversation, turn, business_context)
         if business_context is not None:
             self._completed = True
 
@@ -176,12 +177,7 @@ class GeneratorInterview:
                 conversation_id=conversation_id, missing_message_ids=missing
             )
         # Complete once its business context exists (one per interview).
-        context = await self._session.exec(
-            select(BusinessContextTable.id).where(
-                BusinessContextTable.conversation_id == conversation_id
-            )
-        )
-        self._completed = context.first() is not None
+        self._completed = await self._context_exists(conversation_id)
         self._conversation = conversation
         self._conversation_row = row
         self._messages = [
@@ -246,28 +242,48 @@ class GeneratorInterview:
 
     async def _persist_messages(
         self,
+        base: Conversation,
         messages: list[Message],
         business_context: BusinessContext | None = None,
     ) -> None:
-        if self._conversation is None:
-            raise InterviewError("Interview not started. Call start() first.")
         conversation = Conversation(
-            id=self._conversation.id,
-            participant_agents=self._conversation.participant_agents,
-            message_ids=[*self._conversation.message_ids, *(m.id for m in messages)],
-            started_at=self._conversation.started_at,
+            id=base.id,
+            participant_agents=base.participant_agents,
+            message_ids=[*base.message_ids, *(m.id for m in messages)],
+            started_at=base.started_at,
         )
-        for msg in messages:
-            self._session.add(message_to_table(msg))
-        if business_context is not None:
-            self._session.add(business_context_to_table(business_context))
-        self._conversation_row = await self._session.merge(
-            conversation_to_table(conversation)
-        )
-        await self._session.commit()
+        # `merge()` autoflushes the pending rows, so a constraint can fail there as
+        # well as at the commit: the whole write is guarded.
+        try:
+            for msg in messages:
+                self._session.add(message_to_table(msg))
+            if business_context is not None:
+                self._session.add(business_context_to_table(business_context))
+            row = await self._session.merge(conversation_to_table(conversation))
+            await self._session.commit()
+        except Exception as exc:
+            # The session refuses every query until it is rolled back.
+            await self._session.rollback()
+            # Only a closing turn can break "one context per conversation": another
+            # instance of this conversation concluded first.
+            if business_context is not None and await self._context_exists(
+                conversation.id
+            ):
+                self._completed = True
+                raise InterviewCompletedError(conversation_id=conversation.id) from exc
+            raise
         # Memory follows the database: updated only once the commit succeeded.
         self._conversation = conversation
+        self._conversation_row = row
         self._messages.extend(messages)
+
+    async def _context_exists(self, conversation_id: str) -> bool:
+        result = await self._session.exec(
+            select(BusinessContextTable.id).where(
+                BusinessContextTable.conversation_id == conversation_id
+            )
+        )
+        return result.first() is not None
 
     async def _build_business_context(self, messages: list[Message]) -> BusinessContext:
         if self._conversation is None:
