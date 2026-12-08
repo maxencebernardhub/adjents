@@ -42,6 +42,13 @@ class InterviewResponse:
 class InterviewError(Exception): ...
 
 
+class InterviewNotStartedError(InterviewError):
+    """`reply()` was called before `start()` or `resume()`."""
+
+    def __init__(self) -> None:
+        super().__init__("Interview not started: call start() or resume() first.")
+
+
 class ConversationNotFoundError(InterviewError):
     """No stored conversation has the id given to `resume()`.
 
@@ -126,7 +133,7 @@ class GeneratorInterview:
 
     async def reply(self, user_message: str) -> InterviewResponse:
         if self._conversation is None:
-            raise InterviewError("Interview not started. Call start() first.")
+            raise InterviewNotStartedError()
         if self._completed:
             raise InterviewCompletedError(conversation_id=self._conversation.id)
 

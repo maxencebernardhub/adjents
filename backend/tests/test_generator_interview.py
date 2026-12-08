@@ -22,6 +22,7 @@ from adjents.generator.interview import (
     GeneratorInterview,
     InterviewCompletedError,
     InterviewError,
+    InterviewNotStartedError,
 )
 from adjents.llm.anthropic_client import AnthropicClient
 from adjents.llm.errors import LLMRefusalError
@@ -185,6 +186,22 @@ async def test_reply_returns_interview_response(
     )
     assert response.ready_to_generate is False
     assert isinstance(response.missing_mandatory_info, list)
+
+
+async def test_reply_before_start_raises_without_an_llm_call(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+) -> None:
+    """A calling-order error, under the module's root error, with a constant
+    message that never quotes the user's text."""
+    with pytest.raises(InterviewNotStartedError) as exc_info:
+        await interview.reply("Hi, I am Alex.")
+
+    assert isinstance(exc_info.value, InterviewError)
+    assert str(exc_info.value) == (
+        "Interview not started: call start() or resume() first."
+    )
+    mock_client.complete.assert_not_called()
 
 
 async def test_reply_persists_user_and_agent_messages(
@@ -663,7 +680,7 @@ async def test_start_with_a_failed_commit_leaves_the_interview_unstarted(
     with pytest.raises(IntegrityError):
         await iv.start()
 
-    with pytest.raises(InterviewError, match="not started"):
+    with pytest.raises(InterviewNotStartedError):
         await iv.reply("Hello?")
     assert mock_client.complete.call_count == 1
     await iv.start()
