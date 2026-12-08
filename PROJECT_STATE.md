@@ -2225,9 +2225,51 @@ commit.
   (see Next steps, "Interlude — Project tracking files"); findings keep their native
   ids, qualified by their source; future reviews continue the F series.
 
-**Stopped at:** 6.2 done (`b233200` … `9786e63`). Next: propose the blocks of 6.2b
-(atomic turn C1, extraction in the closing turn and `InterviewCompletedError` C2;
-F85, F86), then 6.2b → 6.3.
+### Step 6.2b plan (validated 2026-12-08)
+
+Same cycle as 6.2; one `docs(state)` commit per block.
+
+- **Block 1 — atomic turn (C1)**: a failed `reply()` call stores nothing and resending
+  the same text sends one user turn; user message and reply written by one
+  `_persist_messages()`; memory updated only after the commit. Commit
+  `fix(interview): make a reply turn atomic`.
+- **Block 2 — extraction inside the closing turn (C2a, F86)**: a failed extraction
+  stores neither the closing turn nor a `BusinessContext`, and resending creates one;
+  the extraction runs on the transcript in memory plus the current turn, then one
+  commit; `_completed` set after it; `_build_transcript()` takes the messages.
+  Commit `fix(interview): extract the business context inside the closing turn`.
+- **Block 3 — refusal after the conclusion, restored at `resume()` (C2b, F85)**:
+  `InterviewCompletedError(InterviewError)` (`conversation_id`, constant message),
+  raised before any LLM call, also after `resume()` of a completed interview (session
+  emptied first); `resume()` sets the completion when a `business_contexts` row has
+  the conversation's id; the current duplicate test is replaced. Commit
+  `fix(interview): refuse a reply once the interview is complete`.
+- Agreed: `interview.py` will likely pass 300 lines (review trigger); its split is
+  decided in 6.3, which rewrites the module. A failing commit (needs a `rollback()`)
+  is handled in 6.3 with the `UNIQUE` constraint, which makes it testable. At the
+  6.2b closure, a short "6.2 and 6.2b — implementation" section in the walkthrough
+  points to the commits and these subsections.
+
+### Block 6.2b.1 — atomic turn (`404a9d4`, 2026-12-08)
+
+- Two tests: a refused `reply()` leaves the 2 messages of `start()` and 2
+  `message_ids` (committed read); resending the same text sends exactly
+  `[kickoff, reply, text]`, then 4 messages are stored. Red: `assert 3 == 2`; the text sent
+  twice ("Left contains one more item").
+- `reply()` builds the request from the history in memory plus the new user turn,
+  then writes user message and reply with one `_persist_messages()` (one commit per
+  turn instead of two). `_persist_messages()` builds the new `Conversation` locally,
+  commits, then updates `_conversation` and `_messages`.
+- Mutations: the user message stored before the call → killed (the target test fails
+  on `3 == 2`, checked; 15 others fail on the duplicate primary key the mutation
+  causes); the user message added to memory before the call → killed (resend test,
+  resume history test); memory updated before the commit → **survives**, as expected:
+  no test can make a commit fail yet → 6.3, with the `UNIQUE` constraint.
+- `interview.py` 282 → 285 lines; `test_generator_interview.py` 470 → 520; 23 tests,
+  843 in total. Lint, typecheck, tests green.
+
+**Stopped at:** 6.2b block 1 done (`404a9d4`). Next: 6.2b block 2 (the extraction
+inside the closing turn, F86), then block 3, 6.3.
 
 ---
 
