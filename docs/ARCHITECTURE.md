@@ -646,7 +646,8 @@ time: the module provides factories, and the caller passes their results on.
 def make_engine(url: str | None = None) -> AsyncEngine: ...
     # url, else DATABASE_URL, else <repository root>/data/adjents.db (absolute,
     # independent of the working directory); "sqlite://" → "sqlite+aiosqlite://";
-    # any other database → ValueError (v0.1 runs on SQLite only, ADR 0003)
+    # any other database → ValueError (v0.1 runs on SQLite only, ADR 0003);
+    # hide_parameters=True: error messages never quote the rows' values
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]: ...
     # expire_on_commit=False: objects stay readable after a commit

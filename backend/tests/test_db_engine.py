@@ -8,7 +8,8 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from sqlalchemy import inspect, make_url
+from sqlalchemy import insert, inspect, make_url
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -113,6 +114,31 @@ async def test_make_engine_explicit_url_takes_priority_over_env(
     assert engine.url.drivername == "sqlite+aiosqlite"
     assert engine.url.database is None
     await engine.dispose()
+
+
+async def test_make_engine_hides_sql_parameters_from_error_messages() -> None:
+    """Rows hold the user's business data: a failed statement's message names the
+    constraint, never the values (they stay on `exc.params`)."""
+    engine = make_engine("sqlite+aiosqlite://")
+    await create_db_and_tables(engine)
+    row = {
+        "id": "skill-001",
+        "name": "Draft invoice",
+        "description": "SECRET-BUSINESS-DATA",
+        "inputs": "[]",
+        "outputs": "[]",
+        "requires_human_review": False,
+    }
+    async with engine.begin() as conn:
+        await conn.execute(insert(SkillTable).values(**row))
+    with pytest.raises(IntegrityError) as exc_info:
+        async with engine.begin() as conn:
+            await conn.execute(insert(SkillTable).values(**row))
+    await engine.dispose()
+    message = str(exc_info.value)
+    assert "UNIQUE constraint failed: skills.id" in message
+    assert "SECRET-BUSINESS-DATA" not in message
+    assert "[SQL parameters hidden due to hide_parameters=True]" in message
 
 
 def test_module_creates_no_engine_at_import() -> None:
