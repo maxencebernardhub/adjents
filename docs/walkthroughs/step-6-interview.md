@@ -1217,3 +1217,59 @@ Wording proposed in English, approved by the user as proposed.
   (planned).
 - D6 (`extra="forbid"`) is in no ARCHITECTURE convention → one bullet in "LLM output
   types" in the 6.3.4 commit, with the code it describes.
+
+---
+
+## 6.3.2 — Schema (2026-12-08)
+
+Block 6.3.2 of the 6.3 plan, with TDD: the `UNIQUE` constraint of 6.2b-C2 (commit
+`f21b4c4`), then the F92 rename (commit `4768a68`). No founder change (F93 A).
+
+### Probes — block 6.3.2
+
+| # | Question | Result (SQLModel 0.0.48, SQLAlchemy 2.1.6) |
+| --- | --- | --- |
+| a | `Field(unique=True)` vs `__table_args__ = (UniqueConstraint(...),)` | Same DDL, `UNIQUE (conversation_id)` inside `CREATE TABLE`; a second row raises `IntegrityError` "UNIQUE constraint failed: <table>.conversation_id" |
+| b | A table class built with an unknown keyword (`user_availability=` before the rename) | Dropped silently: no error, the real column keeps `None` |
+
+### `UNIQUE` on `business_contexts.conversation_id` (`f21b4c4`)
+
+- Red: the new test (two rows on two conversations committed, a third on the first
+  one) failed with `DID NOT RAISE IntegrityError`; its `match` names the column, so a
+  primary key collision cannot pass it.
+- `Field(unique=True)` (style of `Field(primary_key=True)`): the test passed and the DDL
+  fingerprint test failed, version 1 with a new hash — the ADR 0014 guard at work.
+- `SCHEMA_VERSION` 1 → 2, fingerprint pinned; `tables.py` docstrings and the ARCHITECTURE
+  §3 sketch name the constraint.
+
+### The `user_availability` rename (`4768a68`)
+
+- Scope: `BusinessContext` only. `AgentSpec.work_hours`, `agent_specs`, the agent
+  context, team setup and the agents' JSON of org generation keep `work_hours` (each
+  agent's active window).
+- Red: tests renamed first (5 files); 41 failures and 21 errors, all from
+  `work_hours — Field required` on `BusinessContext`. `test_db_tables.py` stayed green
+  although its valid row already used the new key → probe b → F108.
+- Renamed: model, table, conversions, the extraction prompt (key and instruction),
+  org generation's label "User availability" and its rule line (the copy into every
+  agent stays until 7.3), both smoke scripts, ARCHITECTURE §3. The meaning of `None`
+  (F97) comes with the 6.3.4 descriptions.
+- New test: the org generation context message labels the availability as the user's
+  (two cases). A first version read `call_args.kwargs["messages"]` while `messages` is
+  passed positionally — a test error, fixed. Mutation "Work hours" label back: both
+  cases fail.
+- Version kept at 2 (no version 2 database outside the branch), fingerprint pinned
+  again.
+- Tests: 846 → 863 (1 `UNIQUE`, 14 F108, 2 label).
+
+### Decisions — block 6.3.2 (2026-12-08)
+
+- F108 — A, in the rename commit (recommended): a test that the keys of each valid test
+  row equal its table's columns; red for `BusinessContextTable` only before the column
+  rename. Rejected: routing it to 6.4 or later.
+
+### Findings — block 6.3.2
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F108 | `test_db_tables.py` (`_VALID_ROWS`) | Missing test | 🟢 | A table class drops an unknown keyword silently (probe b): a misspelt or stale key in a valid test row leaves a nullable column at `None` unnoticed → check each row's keys against its table's columns | 6.3.2 (fixed) |
