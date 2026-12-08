@@ -2288,8 +2288,38 @@ Same cycle as 6.2; one `docs(state)` commit per block.
 - `interview.py` 285 → 295 lines; `test_generator_interview.py` 520 → 573; 25 tests,
   845 in total. Lint, typecheck, tests green.
 
-**Stopped at:** 6.2b block 2 done (`2852dc7`). Next: 6.2b block 3
-(`InterviewCompletedError`, completion restored at `resume()`, F85), then 6.3.
+### Block 6.2b.3 — refusal after the conclusion (`7220aca`, 2026-12-08)
+
+- Two tests replace the duplicate test (which expected a second, paid concluding
+  turn): after the conclusion, a `reply()` raises `InterviewCompletedError` (its
+  `conversation_id` checked) with still 3 LLM calls and one `BusinessContext`, on the
+  same instance and after `expunge_all()` then `resume()` in a new one. Red by
+  collection, then on a scratchpad copy against a stub: 2 failed, 24 passed — as
+  `StopAsyncIteration`, the code making a fourth LLM call after the conclusion and
+  exhausting the mock's three replies.
+- `InterviewCompletedError(InterviewError)` (`conversation_id`, keyword-only,
+  constant message); `reply()` raises it before any call, so the
+  `and not self._completed` condition of block 2 is gone; `resume()` sets `_completed`
+  when a `business_contexts` row has the conversation's id (one `SELECT`), with the
+  rest of the state, after the checks (F85 fixed).
+- Mutations, all killed, file identical after each: no refusal (2 tests), completion
+  not restored by `resume()`, completion never set by `reply()`.
+- `interview.py` 295 → **316 lines** (300 = review trigger, split decided in 6.3);
+  `test_generator_interview.py` 573 → 597; 26 tests, 846 in total. Lint, typecheck,
+  tests green.
+
+### 6.2b closed (2026-12-08)
+
+- Findings fixed: F85, F86; decision 6.2b-C applied (C1, C2a, C2b, completion from the
+  `business_contexts` row). Walkthrough: section "6.2 and 6.2b — implementation".
+- Routed to 6.3 (see its checklist item): a failing commit and its `rollback()`, with
+  the `UNIQUE` constraint that makes it testable (the "memory updated before the
+  commit" mutation survives until then); the split of `interview.py` (316 lines).
+- `interview.py` 282 → 316 lines; `test_generator_interview.py` 470 → 597, 21 → 26
+  tests; 841 → 846 in total.
+
+**Stopped at:** 6.2b done (`404a9d4`, `2852dc7`, `7220aca`). Next: a `/clear` (planned
+between 6.2b and 6.3), then propose the blocks of 6.3.
 
 ---
 
@@ -2656,7 +2686,8 @@ Branch: `refactor/walkthrough-interview`
   - Decided on 2026-12-03 (6.2-A, 6.2-B): an id without a row raises
     `ConversationCorruptedError`; `ConversationNotFoundError` moves here from 6.3;
     `merge(conversation_to_table(...))` with the returned row kept by the instance
-- [ ] 6.2b Partial state: `reply()` persists the user message before the LLM call, so a
+- [x] 6.2b (✅ blocks 6.2b.1–6.2b.3, `404a9d4`, `2852dc7`, `7220aca`)
+  Partial state: `reply()` persists the user message before the LLM call, so a
   failed call (network, refusal, truncation) leaves the stored conversation ending with
   an unanswered user message — decide the fix (TDD)
   - Decided on 2026-12-03 (6.2b-C): atomic turn (user message and reply committed
@@ -2691,6 +2722,9 @@ Branch: `refactor/walkthrough-interview`
   - Decided on 2026-12-03 (part 2): F101 → smoke scenarios (e.g. `alex`, `fr`,
     `noname`, `closing-no`) with automatic checks, played in the second paid run;
     `UNIQUE` on `business_contexts.conversation_id` with the F92 schema bump (6.2b-C2)
+  - From 6.2b (2026-12-08): handle a failing commit (`rollback()`; memory already
+    updated only after the commit) with a test made possible by the `UNIQUE`
+    constraint; decide the split of `interview.py` (316 lines, 300 = review trigger)
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
