@@ -868,3 +868,30 @@ Part 2 settled 6.2-A, 6.2-B, 6.2b-C (C1, C2) and F101. Every finding of 6.1 now 
 decision and a target sub-step: 6.2 → F80, F81, F84, F90, F98, plus 6.2-A and 6.2-B;
 6.2b → F85, F86 (C1, C2); 6.3 → F79, F82, F83, F87–F89, F91–F97, F99–F104 and the
 implications of D1, D2, D3, D5, D6, D7, F92, plus the `UNIQUE` constraint of C2.
+
+---
+
+## 6.2 and 6.2b — implementation (2026-12-08)
+
+Implemented with TDD as decided above, with no deviation from the decisions. Each
+block's tests, reds, mutations and file sizes are recorded in `PROJECT_STATE.md`
+(Last session of 2026-12-03, subsections "Block 6.2.1" to "Block 6.2b.3"); only
+the outcome is summarized here.
+
+| Sub-step | Commit | Change | Findings |
+| --- | --- | --- | --- |
+| 6.2 block 1 | `b233200` | Tests read what SQLite committed; resumed history checked in order | F80, F81, F84 |
+| 6.2 block 2 | `67715ed`, `1c086ca` | `ConversationNotFoundError`, `ConversationCorruptedError`; one `IN` query reordered by `message_ids` | 6.2-A, 6.2-B |
+| 6.2 block 3 | `79ea9eb` | The conversation written with `merge(conversation_to_table(...))`, the row kept | F48, F90 |
+| 6.2 block 4 | `9786e63` | Smoke database built with the production factories | F98 |
+| 6.2b block 1 | `404a9d4` | Atomic turn: user message and reply committed together after the call | C1 |
+| 6.2b block 2 | `2852dc7` | Extraction inside the closing turn's commit | F86 |
+| 6.2b block 3 | `7220aca` | `InterviewCompletedError`; completion restored at `resume()` | F85 |
+
+Left for 6.3, as agreed:
+
+- A failing commit is not handled: the session then needs a `rollback()`. The
+  `UNIQUE` constraint of 6.3 makes it reachable and testable; until then the mutation
+  "memory updated before the commit" survives, since no test can make a commit fail.
+- `interview.py` is at 316 lines (300 = review trigger); its split is decided in
+  6.3, which rewrites most of the module.
