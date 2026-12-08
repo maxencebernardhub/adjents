@@ -2483,8 +2483,28 @@ Details in the walkthrough, section "6.3.3 — A failed commit".
 - Sizes: `interview.py` 316 → 332 (split in 6.3.5, S), `test_generator_interview.py`
   597 → 776, `engine.py` 252 → 257, `test_db_engine.py` 407 → 435. Tests 863 → 869.
 
-**Stopped at:** 6.3.3 done. Next: block 6.3.4 (output models: `MandatoryItem`,
-`InterviewTurn`, `BusinessContextExtraction`, `BusinessContext` inheriting).
+### Block 6.3.4 — output models (`cfb73f1`, 2026-12-08)
+
+Details in the walkthrough, section "6.3.4 — Output models".
+
+- Every LLM-facing text (class docstrings, field and alias descriptions), the
+  developer-note markers and the prompt key change approved by the user before writing.
+- Probes: a validator's error has `loc == ()`; the SDK turns `pattern` into a
+  `{pattern: …}` description inside the `anyOf`; F89 fixed by the type (`"false"` →
+  `False`, a string for the item list refused).
+- Written: `MandatoryItem` (12 keys, `availability`), `InterviewTurn` (two model checks,
+  constant messages), `BusinessContextExtraction` (15 described fields, F92, F93, F97,
+  F104), `BusinessContext` inheriting it; `extra="forbid"` on output types (D6); the
+  `interview.md` row key `availability`; ARCHITECTURE §3 (`extra="forbid"` bullet,
+  `BusinessContext` sketch with both classes).
+- 16 tests; red against a stub (12 failures), the prompt-table test red on the
+  repository (`availability` vs `work_hours`); 9 of 9 mutations killed.
+- Sizes: `generator/models.py` 81 → 228, `test_models_generator.py` 151 → 320. Tests
+  869 → 885.
+
+**Stopped at:** 6.3.4 done. Next: block 6.3.5 (structured outputs in the interview: the
+`llm/` retry helper, `InterviewNotStartedError`, turns then extraction on
+`complete_structured`, the ADR 0012 amendment).
 
 ---
 
@@ -2904,6 +2924,9 @@ Branch: `refactor/walkthrough-interview`
   - 6.3.3 done on 2026-12-08 (`d5d37a8`, `00367a1`): `hide_parameters=True` (F105);
     a failed turn write rolled back, `InterviewCompletedError` when another instance
     concluded first (E); F109 fixed
+  - 6.3.4 done on 2026-12-08 (`cfb73f1`): `MandatoryItem`, `InterviewTurn`,
+    `BusinessContextExtraction`, `BusinessContext` inheriting it, `extra="forbid"`;
+    F89 fixed by the type
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -3461,3 +3484,4 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-08 | (F108) A test checks that each valid test row of `test_db_tables.py` names exactly its table's columns | A table class drops an unknown keyword silently (checked): a stale key leaves a nullable column at `None` unnoticed, as the rename showed. Rejected: routing it to 6.4 or later |
 | 2026-12-08 | (6.3.3, Q1) A failed interview write raises `InterviewCompletedError` only when it carried a business context and one now exists for the conversation; any other failure is re-raised after the rollback | Only a closing turn can break "one context per conversation"; checking after every failure would report an unrelated error (a message id collision) as a completed interview. Rejected: a `SELECT` after every failure (decision E to the letter) |
 | 2026-12-08 | (F109) `start()` sets the conversation on the instance only after its commit | A failed first commit left an interview that looked started while nothing was stored. Same rule as the rest of the memory (6.2b) |
+| 2026-12-08 | (6.3.4) An output type's test flags as a developer note any description holding `Attributes:`, `Args:`, `Returns:`, `Raises:`, `ADR`, `.py` or a backtick, at any depth of the schema sent | Google-style sections and code references mark text written for developers; the LLM-facing texts use none of them, so the check needs no list of allowed words |
