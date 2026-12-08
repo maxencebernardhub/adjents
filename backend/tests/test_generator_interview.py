@@ -207,6 +207,43 @@ async def test_reply_updates_conversation_message_ids(
     assert len(conversation_from_table(rows[0]).message_ids) == 4
 
 
+def _conversation_reads(statements: list[str]) -> list[str]:
+    return [
+        s for s in statements if s.startswith("SELECT") and "FROM conversations" in s
+    ]
+
+
+async def test_reply_writes_the_conversation_without_reading_it(
+    interview: GeneratorInterview,
+    async_session: AsyncSession,
+) -> None:
+    await interview.start()
+
+    with _recorded_sql(async_session) as statements:
+        await interview.reply("Hi, I am Alex.")
+
+    assert len(_conversation_reads(statements)) == 0
+
+
+async def test_reply_after_resume_writes_the_conversation_without_reading_it(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    await interview.start()
+    (row,) = await _committed(async_session, ConversationTable)
+    # A resume happens in a new session: drop every object the first instance holds.
+    async_session.expunge_all()
+    resumed = GeneratorInterview(mock_client, loader, async_session)
+    await resumed.resume(row.id)
+
+    with _recorded_sql(async_session) as statements:
+        await resumed.reply("Hi, I am Alex.")
+
+    assert len(_conversation_reads(statements)) == 0
+
+
 # --- BusinessContext persistence ---
 
 

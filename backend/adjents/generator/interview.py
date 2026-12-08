@@ -88,6 +88,9 @@ class GeneratorInterview:
         self._conversation: Conversation | None = None
         self._messages: list[Message] = []
         self._completed: bool = False
+        # Never read: holding the row keeps it in the session's identity map, which
+        # holds weak references, so `merge()` updates it without a SELECT.
+        self._conversation_row: ConversationTable | None = None
 
     async def start(self) -> str:
         prompt = self._loader.get("generator/interview")
@@ -151,6 +154,7 @@ class GeneratorInterview:
                 conversation_id=conversation_id, missing_message_ids=missing
             )
         self._conversation = conversation
+        self._conversation_row = row
         self._messages = [
             message_from_table(rows_by_id[i]) for i in conversation.message_ids
         ]
@@ -226,16 +230,9 @@ class GeneratorInterview:
             message_ids=new_ids,
             started_at=self._conversation.started_at,
         )
-        result = await self._session.exec(
-            select(ConversationTable).where(
-                ConversationTable.id == self._conversation.id
-            )
+        self._conversation_row = await self._session.merge(
+            conversation_to_table(self._conversation)
         )
-        row = result.first()
-        if row is None:
-            self._session.add(conversation_to_table(self._conversation))
-        else:
-            row.message_ids = json.dumps(new_ids)
         await self._session.commit()
 
     async def _build_business_context(self) -> BusinessContext:
