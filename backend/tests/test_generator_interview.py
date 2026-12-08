@@ -3,19 +3,24 @@
 import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from adjents.db.convert import conversation_from_table, message_from_table
+from adjents.db.convert import (
+    business_context_from_table,
+    conversation_from_table,
+    message_from_table,
+)
 from adjents.db.tables import BusinessContextTable, ConversationTable, MessageTable
 from adjents.generator.interview import (
     ConversationCorruptedError,
@@ -25,7 +30,7 @@ from adjents.generator.interview import (
     InterviewError,
     InterviewNotStartedError,
 )
-from adjents.generator.models import InterviewTurn
+from adjents.generator.models import BusinessContextExtraction, InterviewTurn
 from adjents.llm.anthropic_client import AnthropicClient
 from adjents.llm.errors import LLMOutputValidationError, LLMRefusalError
 from adjents.prompts.loader import PromptLoader
@@ -44,24 +49,22 @@ _DONE_TURN = InterviewTurn(
     missing_mandatory_info=[],
 )
 
-_EXTRACT_RESPONSE = json.dumps(
-    {
-        "business_name": "Acme",
-        "founder_name": "Alex Chen",
-        "language": "en",
-        "core_activity": "UX designer",
-        "legal_status": "LLC",
-        "target_clients": ["Startups"],
-        "domains_with_human_coverage": [],
-        "domains_to_staff": ["Finance", "Sales"],
-        "tasks_to_delegate": ["Invoicing", "Prospecting"],
-        "tasks_user_keeps": ["UX design"],
-        "financial_goals": "100k/year",
-        "existing_tools": ["Gmail"],
-        "autonomy_preference": "High autonomy except external comms",
-        "user_availability": "09:00-18:00",
-        "additional_context": None,
-    }
+_EXTRACTION = BusinessContextExtraction(
+    business_name="Acme",
+    founder_name="Alex Chen",
+    language="en",
+    core_activity="UX designer",
+    legal_status="LLC",
+    target_clients=["Startups"],
+    domains_with_human_coverage=[],
+    domains_to_staff=["Finance", "Sales"],
+    tasks_to_delegate=["Invoicing", "Prospecting"],
+    tasks_user_keeps=["UX design"],
+    financial_goals="100k/year",
+    existing_tools=["Gmail"],
+    autonomy_preference="High autonomy except external comms",
+    user_availability="09:00-18:00",
+    additional_context=None,
 )
 
 # The bodies of the stub prompts written by the `loader` fixture.
@@ -76,6 +79,24 @@ _TURN_KWARGS: dict[str, object] = {
     "system": _INTERVIEW_SYSTEM,
     "max_tokens": 16000,
 }
+
+# The keyword arguments of the extraction call.
+_EXTRACTION_KWARGS: dict[str, object] = {
+    "output_type": BusinessContextExtraction,
+    "effort": "medium",
+    "system": _EXTRACTION_SYSTEM,
+    "max_tokens": 16000,
+}
+
+# The extraction above with an availability whose start and end are equal: it
+# matches the schema sent but fails the `WorkHours` check.
+_INVALID_EXTRACTION = json.dumps(
+    {**_EXTRACTION.model_dump(), "user_availability": "18:00-18:00"}
+)
+_INVALID_EXTRACTION_FEEDBACK = (
+    f"{_CORRECTION}\n\n- user_availability: Value error, start and end times "
+    "must differ"
+)
 
 # A complete reply that matches the schema but fails the model check.
 _CONCLUDES_WITH_MISSING = (
@@ -100,16 +121,24 @@ def _replayed(turn: InterviewTurn) -> dict[str, str]:
     return {"role": "assistant", "content": turn.model_dump_json()}
 
 
-def _invalid_turn(output: str) -> LLMOutputValidationError:
-    """The error the client raises for `output`, a reply failing `InterviewTurn`."""
+def _invalid(output_type: type[BaseModel], output: str) -> LLMOutputValidationError:
+    """The error the client raises for `output`, a reply failing `output_type`."""
     with pytest.raises(ValidationError) as exc_info:
-        InterviewTurn.model_validate_json(output)
+        output_type.model_validate_json(output)
     return LLMOutputValidationError(
         model="m",
-        output_type="InterviewTurn",
+        output_type=output_type.__name__,
         output=output,
         validation_error=exc_info.value,
     )
+
+
+def _invalid_turn(output: str) -> LLMOutputValidationError:
+    return _invalid(InterviewTurn, output)
+
+
+def _invalid_extraction(output: str) -> LLMOutputValidationError:
+    return _invalid(BusinessContextExtraction, output)
 
 
 async def _committed[T: SQLModel](session: AsyncSession, table: type[T]) -> Sequence[T]:
@@ -149,7 +178,6 @@ def _recorded_sql(session: AsyncSession) -> Iterator[list[str]]:
 def mock_client() -> MagicMock:
     client = MagicMock(spec=AnthropicClient)
     client.complete_structured = AsyncMock(return_value=_AGENT_TURN)
-    client.complete = AsyncMock(return_value=_EXTRACT_RESPONSE)
     return client
 
 
@@ -487,7 +515,6 @@ async def test_a_turn_invalid_twice_raises_its_error_and_stores_nothing(
 
     assert exc_info.value is final
     assert mock_client.complete_structured.await_count == 3
-    mock_client.complete.assert_not_called()
     assert len(await _committed(async_session, MessageTable)) == 2
 
 
@@ -499,7 +526,11 @@ async def test_reply_ready_to_generate_persists_business_context(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _EXTRACTION,
+    ]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     response = await iv.reply("I am ready to build my team.")
@@ -508,6 +539,39 @@ async def test_reply_ready_to_generate_persists_business_context(
     rows = await _committed(async_session, BusinessContextTable)
     assert len(rows) == 1
     assert rows[0].founder_name == "Alex Chen"
+
+
+async def test_the_business_context_holds_the_extraction_and_its_interview(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The 15 extracted fields as the model gave them; the id, the conversation
+    and the creation time set by the interview."""
+    ids = iter(["conv", "kickoff", "opening", "user", "closing", "context"])
+    monkeypatch.setattr(
+        "adjents.generator.interview.uuid", SimpleNamespace(uuid4=lambda: next(ids))
+    )
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _EXTRACTION,
+    ]
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+    before = datetime.now(UTC)
+
+    await iv.reply("I am ready to build my team.")
+
+    after = datetime.now(UTC)
+    (row,) = await _committed(async_session, BusinessContextTable)
+    context = business_context_from_table(row)
+    assert context.id == "context"
+    assert context.conversation_id == "conv"
+    assert before <= context.created_at <= after
+    extracted = context.model_dump(exclude={"id", "conversation_id", "created_at"})
+    assert extracted == _EXTRACTION.model_dump()
 
 
 async def test_the_extraction_receives_the_whole_transcript(
@@ -520,6 +584,7 @@ async def test_the_extraction_receives_the_whole_transcript(
         _AGENT_TURN,
         _turn("What do you do?"),
         _DONE_TURN,
+        _EXTRACTION,
     ]
     await interview.start()
     await interview.reply("I am Alex.")
@@ -534,11 +599,84 @@ async def test_the_extraction_receives_the_whole_transcript(
         "User: Ready.\n\n"
         "Agent: Your team is ready to be generated!"
     )
-    mock_client.complete.assert_awaited_once_with(
-        [{"role": "user", "content": transcript}],
-        effort="medium",
-        system=_EXTRACTION_SYSTEM,
+    mock_client.complete_structured.assert_awaited_with(
+        [{"role": "user", "content": transcript}], **_EXTRACTION_KWARGS
     )
+    mock_client.complete.assert_not_called()
+
+
+async def test_an_invalid_extraction_is_retried_with_the_failures(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+    async_session: AsyncSession,
+) -> None:
+    """The same retry as a turn's: the invalid extraction, then the correction
+    prompt and what failed."""
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _invalid_extraction(_INVALID_EXTRACTION),
+        _EXTRACTION,
+    ]
+    await interview.start()
+
+    await interview.reply("Ready.")
+
+    (transcript,) = mock_client.complete_structured.await_args_list[2].args[0]
+    mock_client.complete_structured.assert_awaited_with(
+        [
+            transcript,
+            {"role": "assistant", "content": _INVALID_EXTRACTION},
+            {"role": "user", "content": _INVALID_EXTRACTION_FEEDBACK},
+        ],
+        **_EXTRACTION_KWARGS,
+    )
+    assert len(await _committed(async_session, BusinessContextTable)) == 1
+
+
+async def test_an_extraction_invalid_twice_raises_its_error_and_stores_nothing(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    """Nothing of the closing turn is stored; the error propagates unchanged."""
+    final = _invalid_extraction(_INVALID_EXTRACTION)
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _invalid_extraction(_INVALID_EXTRACTION),
+        final,
+    ]
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+
+    with pytest.raises(LLMOutputValidationError) as exc_info:
+        await iv.reply("I am ready.")
+
+    assert exc_info.value is final
+    assert len(await _committed(async_session, MessageTable)) == 2
+    assert len(await _committed(async_session, BusinessContextTable)) == 0
+
+
+async def test_a_refused_extraction_is_not_retried_and_stores_nothing(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        LLMRefusalError(model="m", category=None, explanation=None),
+    ]
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+
+    with pytest.raises(LLMRefusalError):
+        await iv.reply("I am ready.")
+
+    assert mock_client.complete_structured.await_count == 3
+    assert len(await _committed(async_session, MessageTable)) == 2
+    assert len(await _committed(async_session, BusinessContextTable)) == 0
 
 
 async def test_interrupted_interview_no_business_context(
@@ -551,23 +689,6 @@ async def test_interrupted_interview_no_business_context(
     assert len(rows) == 0
 
 
-async def test_failed_extraction_stores_nothing(
-    mock_client: MagicMock,
-    loader: PromptLoader,
-    async_session: AsyncSession,
-) -> None:
-    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
-    mock_client.complete.side_effect = ["not json"]
-    iv = GeneratorInterview(mock_client, loader, async_session)
-    await iv.start()
-
-    with pytest.raises(InterviewError, match="BusinessContext extraction failed"):
-        await iv.reply("I am ready.")
-
-    assert len(await _committed(async_session, MessageTable)) == 2
-    assert len(await _committed(async_session, BusinessContextTable)) == 0
-
-
 async def test_closing_reply_resent_after_a_failed_extraction_creates_the_context(
     mock_client: MagicMock,
     loader: PromptLoader,
@@ -576,22 +697,25 @@ async def test_closing_reply_resent_after_a_failed_extraction_creates_the_contex
     mock_client.complete_structured.side_effect = [
         _AGENT_TURN,
         _DONE_TURN,
+        _invalid_extraction(_INVALID_EXTRACTION),
+        _invalid_extraction(_INVALID_EXTRACTION),
         _DONE_TURN,
+        _EXTRACTION,
     ]
-    mock_client.complete.side_effect = ["not json", _EXTRACT_RESPONSE]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
-    with pytest.raises(InterviewError):
+    with pytest.raises(LLMOutputValidationError):
         await iv.reply("I am ready.")
 
     await iv.reply("I am ready.")
 
-    assert mock_client.complete_structured.await_args_list[2].args[0] == [
+    calls = mock_client.complete_structured.await_args_list
+    assert calls[4].args[0] == [
         {"role": "user", "content": "Hello."},
         _replayed(_AGENT_TURN),
         {"role": "user", "content": "I am ready."},
     ]
-    transcript = mock_client.complete.await_args_list[1].args[0][0]["content"]
+    transcript = calls[5].args[0][0]["content"]
     assert transcript.endswith(
         "User: I am ready.\n\nAgent: Your team is ready to be generated!"
     )
@@ -687,25 +811,16 @@ async def test_resume_with_a_missing_message_raises(
 # --- Error handling ---
 
 
-async def test_build_business_context_invalid_fields_raises_interview_error(
-    mock_client: MagicMock,
-    loader: PromptLoader,
-    async_session: AsyncSession,
-) -> None:
-    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
-    mock_client.complete.side_effect = [json.dumps({"business_name": "Acme"})]
-    iv = GeneratorInterview(mock_client, loader, async_session)
-    await iv.start()
-    with pytest.raises(InterviewError, match="BusinessContext extraction failed"):
-        await iv.reply("I am ready.")
-
-
 async def test_reply_after_the_conclusion_raises_without_an_llm_call(
     mock_client: MagicMock,
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _EXTRACTION,
+    ]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     await iv.reply("Ready.")
@@ -715,8 +830,7 @@ async def test_reply_after_the_conclusion_raises_without_an_llm_call(
         await iv.reply("One more thing.")
 
     assert excinfo.value.conversation_id == row.id
-    assert mock_client.complete_structured.await_count == 2
-    assert mock_client.complete.await_count == 1
+    assert mock_client.complete_structured.await_count == 3
     assert len(await _committed(async_session, BusinessContextTable)) == 1
 
 
@@ -725,7 +839,11 @@ async def test_reply_after_resuming_a_completed_interview_raises(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _EXTRACTION,
+    ]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     await iv.reply("Ready.")
@@ -738,8 +856,7 @@ async def test_reply_after_resuming_a_completed_interview_raises(
     with pytest.raises(InterviewCompletedError):
         await resumed.reply("One more thing.")
 
-    assert mock_client.complete_structured.await_count == 2
-    assert mock_client.complete.await_count == 1
+    assert mock_client.complete_structured.await_count == 3
     assert len(await _committed(async_session, BusinessContextTable)) == 1
 
 
@@ -766,8 +883,13 @@ async def test_closing_reply_after_another_instance_concluded_raises_completed(
 ) -> None:
     """Two instances of one conversation both conclude: the database refuses the
     second context, the turn is rolled back and the instance becomes complete."""
-    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN, _DONE_TURN]
-    mock_client.complete.side_effect = [_EXTRACT_RESPONSE, _EXTRACT_RESPONSE]
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _EXTRACTION,
+        _DONE_TURN,
+        _EXTRACTION,
+    ]
     first = GeneratorInterview(mock_client, loader, async_session)
     await first.start()
     (row,) = await _committed(async_session, ConversationTable)
@@ -782,8 +904,7 @@ async def test_closing_reply_after_another_instance_concluded_raises_completed(
     assert len((await async_session.exec(select(MessageTable))).all()) == 4
     with pytest.raises(InterviewCompletedError):
         await second.reply("One more thing.")
-    assert mock_client.complete_structured.await_count == 3
-    assert mock_client.complete.await_count == 2
+    assert mock_client.complete_structured.await_count == 5
     assert len(await _committed(async_session, BusinessContextTable)) == 1
     (row,) = await _committed(async_session, ConversationTable)
     assert len(conversation_from_table(row).message_ids) == 4
@@ -906,6 +1027,7 @@ async def test_ordinary_reply_failing_while_a_context_exists_raises_the_db_error
     mock_client.complete_structured.side_effect = [
         _AGENT_TURN,
         _DONE_TURN,
+        _EXTRACTION,
         _turn("Q?"),
     ]
     first = GeneratorInterview(mock_client, loader, async_session)
@@ -946,11 +1068,17 @@ async def test_business_context_extraction_uses_medium_effort(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _EXTRACTION,
+    ]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     await iv.reply("I am ready to build my team.")
-    assert mock_client.complete.await_args.kwargs["effort"] == "medium"
+    extraction = mock_client.complete_structured.await_args
+    assert extraction.kwargs["output_type"] is BusinessContextExtraction
+    assert extraction.kwargs["effort"] == "medium"
 
 
 async def test_refusal_propagates_without_retry(

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import UTC, datetime
 
-from pydantic import JsonValue, ValidationError
+from pydantic import JsonValue
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -18,7 +17,11 @@ from adjents.db.convert import (
     message_to_table,
 )
 from adjents.db.tables import BusinessContextTable, ConversationTable, MessageTable
-from adjents.generator.models import BusinessContext, InterviewTurn
+from adjents.generator.models import (
+    BusinessContext,
+    BusinessContextExtraction,
+    InterviewTurn,
+)
 from adjents.llm.anthropic_client import AnthropicClient
 from adjents.llm.retry import complete_structured_with_retry
 from adjents.llm.types import Effort
@@ -31,7 +34,17 @@ _TURN_EFFORT: Effort = "medium"
 _EXTRACTION_EFFORT: Effort = "medium"
 
 
-class InterviewError(Exception): ...
+class InterviewError(Exception):
+    """Root of the interview's own errors; never raised itself.
+
+    Its subclasses report a call made out of order (`InterviewNotStartedError`), a
+    conversation `resume()` cannot use (`ConversationNotFoundError`,
+    `ConversationCorruptedError`) and a reply after the conclusion
+    (`InterviewCompletedError`). Errors of the LLM call (`LLMResponseError`,
+    `LLMOutputValidationError`) and of the database are not wrapped: they
+    propagate unchanged, except a closing write refused because another instance
+    concluded first, raised as `InterviewCompletedError`.
+    """
 
 
 class InterviewNotStartedError(InterviewError):
@@ -144,7 +157,7 @@ class GeneratorInterview:
         business_context = None
         if turn.ready_to_generate:
             business_context = await self._build_business_context(
-                [*self._messages, *exchange]
+                self._conversation.id, [*self._messages, *exchange]
             )
         await self._persist_messages(self._conversation, exchange, business_context)
         if business_context is not None:
@@ -278,37 +291,23 @@ class GeneratorInterview:
         )
         return result.first() is not None
 
-    async def _build_business_context(self, messages: list[Message]) -> BusinessContext:
-        if self._conversation is None:
-            raise InterviewError("Interview not started. Call start() first.")
-        system = self._loader.get("generator/extract_business_context").content
-        transcript = self._build_transcript(messages)
-        raw = await self._client.complete(
-            [{"role": "user", "content": transcript}],
+    async def _build_business_context(
+        self, conversation_id: str, messages: list[Message]
+    ) -> BusinessContext:
+        extraction = await complete_structured_with_retry(
+            self._client,
+            [{"role": "user", "content": self._build_transcript(messages)}],
+            output_type=BusinessContextExtraction,
             effort=_EXTRACTION_EFFORT,
-            system=system,
+            correction=self._loader.get("generator/output_correction").content,
+            system=self._loader.get("generator/extract_business_context").content,
         )
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise InterviewError(
-                "BusinessContext extraction failed: invalid JSON"
-            ) from exc
-        data.pop("id", None)
-        data.pop("conversation_id", None)
-        data.pop("created_at", None)
-        try:
-            bc = BusinessContext(
-                id=str(uuid.uuid4()),
-                conversation_id=self._conversation.id,
-                created_at=datetime.now(UTC),
-                **data,
-            )
-        except ValidationError as exc:
-            raise InterviewError(
-                f"BusinessContext extraction failed: invalid fields — {exc}"
-            ) from exc
-        return bc
+        return BusinessContext(
+            id=str(uuid.uuid4()),
+            conversation_id=conversation_id,
+            created_at=datetime.now(UTC),
+            **extraction.model_dump(),
+        )
 
     def _build_transcript(self, messages: list[Message]) -> str:
         parts: list[str] = []

@@ -377,8 +377,9 @@ class Memory(BaseModel):
 
 What the Generator Agent learned about the user's business: the bridge between the
 two halves of the Generator Agent. `GeneratorInterview` builds it once the interview
-is complete, from the JSON returned by the `generator/extract_business_context`
-prompt, and persists it; `GeneratorOrgGeneration` reads it to generate the org.
+is complete, from the output of the extraction call (the
+`generator/extract_business_context` prompt), and persists it; `GeneratorOrgGeneration`
+reads it to generate the org.
 
 Its 15 extracted fields are those of `BusinessContextExtraction`, the output type of
 the extraction call ("LLM output types" above), where their meanings are written;
@@ -1192,7 +1193,7 @@ absolute path) is rejected.
 | Event | Prompt |
 | --- | --- |
 | Onboarding interview starts | `generator/interview` |
-| An interview turn returns invalid output | `generator/output_correction` |
+| An interview turn or the extraction returns invalid output | `generator/output_correction` |
 | Generator produces the org | `generator/org_generation` |
 | Post-generation team setup: agent introduction | `agent/intro` |
 | Post-generation team setup: extract adjustments | `agent/extract_agent_adjustments` |

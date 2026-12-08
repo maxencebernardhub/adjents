@@ -1,10 +1,10 @@
 """Async Anthropic client implementing the provider-neutral LLM call contract.
 
 Every LLM call of the Generator interview, org generation, team setup and
-reconfiguration goes through `AnthropicClient.complete()`, which returns the reply
-text. `complete_structured()` returns the reply as a validated instance of a Pydantic
-model instead (structured outputs). Clients are obtained from `LLMRouter`, which owns
-the choice of model (architecture rule 4).
+reconfiguration goes through `AnthropicClient`. `complete()` returns the reply text;
+`complete_structured()` returns the reply as a validated instance of a Pydantic model
+(structured outputs), used by the Generator interview. Clients are obtained from
+`LLMRouter`, which owns the choice of model (architecture rule 4).
 
 Request side: `complete()` always streams (`messages.stream()`). A non-streaming
 `messages.create()` is refused by the SDK when its expected duration

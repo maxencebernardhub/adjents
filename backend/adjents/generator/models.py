@@ -22,8 +22,8 @@ Place in the flow: domain / API layer (ADR 0002). `GeneratorInterview`
 (`generator/interview.py`) builds a `BusinessContext` once the interview is complete
 and persists it; `GeneratorOrgGeneration` (`generator/org_generation.py`) reads it to
 generate the org. Persistence goes through `db/convert/generator.py`. The interview
-gets its turns as `InterviewTurn` from `complete_structured()`, through the retry
-helper (`llm/retry.py`); the extraction still parses its JSON reply itself.
+gets its turns as `InterviewTurn` and the extraction as `BusinessContextExtraction`
+from `complete_structured()`, through the retry helper (`llm/retry.py`).
 
 Entry points: `InterviewTurn`, `MandatoryItem`, `BusinessContextExtraction`,
 `BusinessContext`.
