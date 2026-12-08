@@ -42,6 +42,39 @@ class InterviewResponse:
 class InterviewError(Exception): ...
 
 
+class ConversationNotFoundError(InterviewError):
+    """No stored conversation has the id given to `resume()`.
+
+    Attributes:
+        conversation_id: The id that was looked up.
+    """
+
+    def __init__(self, *, conversation_id: str) -> None:
+        super().__init__(f"Conversation {conversation_id!r} not found.")
+        self.conversation_id = conversation_id
+
+
+class ConversationCorruptedError(InterviewError):
+    """A stored conversation lists messages that are not in the database.
+
+    Raised by `resume()` instead of resuming from an incomplete transcript. The
+    message names ids only, never content.
+
+    Attributes:
+        conversation_id: The conversation being resumed.
+        missing_message_ids: Ids listed by the conversation without a stored
+            message, in conversation order.
+    """
+
+    def __init__(self, *, conversation_id: str, missing_message_ids: list[str]) -> None:
+        super().__init__(
+            f"Conversation {conversation_id!r} lists {len(missing_message_ids)} "
+            f"message(s) missing from the database: {missing_message_ids}."
+        )
+        self.conversation_id = conversation_id
+        self.missing_message_ids = missing_message_ids
+
+
 class GeneratorInterview:
     def __init__(
         self,
@@ -103,16 +136,25 @@ class GeneratorInterview:
         )
         row = result.first()
         if row is None:
-            raise InterviewError(f"Conversation {conversation_id!r} not found.")
-        self._conversation = conversation_from_table(row)
-        self._messages = []
-        for msg_id in self._conversation.message_ids:
+            raise ConversationNotFoundError(conversation_id=conversation_id)
+        conversation = conversation_from_table(row)
+        messages: list[Message] = []
+        missing: list[str] = []
+        for msg_id in conversation.message_ids:
             msg_result = await self._session.exec(
                 select(MessageTable).where(MessageTable.id == msg_id)
             )
             msg_row = msg_result.first()
-            if msg_row is not None:
-                self._messages.append(message_from_table(msg_row))
+            if msg_row is None:
+                missing.append(msg_id)
+            else:
+                messages.append(message_from_table(msg_row))
+        if missing:
+            raise ConversationCorruptedError(
+                conversation_id=conversation_id, missing_message_ids=missing
+            )
+        self._conversation = conversation
+        self._messages = messages
 
     async def _call_llm(self, system: str, messages: list[dict[str, str]]) -> str:
         current = list(messages)

@@ -12,7 +12,12 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from adjents.db.convert import conversation_from_table
 from adjents.db.tables import BusinessContextTable, ConversationTable, MessageTable
-from adjents.generator.interview import GeneratorInterview, InterviewError
+from adjents.generator.interview import (
+    ConversationCorruptedError,
+    ConversationNotFoundError,
+    GeneratorInterview,
+    InterviewError,
+)
 from adjents.llm.anthropic_client import AnthropicClient
 from adjents.llm.errors import LLMRefusalError
 from adjents.prompts.loader import PromptLoader
@@ -253,8 +258,30 @@ async def test_resume_then_reply_sends_the_stored_history_in_order(
 async def test_resume_unknown_conversation_raises(
     interview: GeneratorInterview,
 ) -> None:
-    with pytest.raises(InterviewError, match="not found"):
+    with pytest.raises(ConversationNotFoundError) as excinfo:
         await interview.resume("nonexistent-id")
+    assert excinfo.value.conversation_id == "nonexistent-id"
+
+
+async def test_resume_with_a_missing_message_raises(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    await interview.start()
+    await interview.reply("Hi, I am Alex.")
+    (row,) = await _committed(async_session, ConversationTable)
+    conversation = conversation_from_table(row)
+    lost = conversation.message_ids[3]  # the Generator's reply to "Hi, I am Alex."
+    await async_session.delete(await async_session.get_one(MessageTable, lost))
+    await async_session.commit()
+
+    resumed = GeneratorInterview(mock_client, loader, async_session)
+    with pytest.raises(ConversationCorruptedError) as excinfo:
+        await resumed.resume(conversation.id)
+    assert excinfo.value.conversation_id == conversation.id
+    assert excinfo.value.missing_message_ids == [lost]
 
 
 # --- Retry logic ---
