@@ -57,9 +57,11 @@ make typecheck  # mypy --strict + tsc --noEmit
 - No real-world execution in v0.1 (no emails, no external API calls, no file writes
   outside `./data/`). That is v0.2 scope.
 - No LangChain, LangGraph, LlamaIndex, CrewAI, or AutoGen. See ARCHITECTURE.md §2.
-- No prompt strings in Python source. Prompts live in `backend/adjents/prompts/*.md`.
-  Exception: the description of a `Literal` type alias used in an LLM output schema
-  (ADR 0015; ARCHITECTURE §3).
+- No prompt strings in Python source: task text (instructions, examples, retry
+  corrections) lives in `backend/adjents/prompts/<agent_type>/<purpose>.md`. The shape
+  and meaning of the data an LLM produces live in its output types: a class docstring
+  written for the LLM, a description on every field, and the `Literal` aliases they use.
+  Why: ARCHITECTURE §3 "LLM output types"; ADR 0012.
 - No `any` in TypeScript. No Python subclass per agent.
 - No feature without a test. No dependency added without an explicit request.
 

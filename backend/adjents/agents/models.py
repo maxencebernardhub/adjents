@@ -104,7 +104,8 @@ VisualCharacter = Annotated[
 
 # A routing input (ADR 0015), on the same scale as `TaskComplexity`: the router reads
 # it as a floor, never as a model name. A `Literal` alias with its description, for
-# the reason given in `tasks/models.py`; a field using it must not add its own.
+# the reason given in `tasks/models.py`; a field typed by it alone must not add its
+# own.
 ReasoningTier = Annotated[
     Literal["low", "medium", "high"],
     Field(

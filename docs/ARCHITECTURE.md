@@ -152,11 +152,30 @@ types; each module's docstrings are the reference.
   description (`TaskPriority`, `TaskComplexity`, `ReasoningTier`): in the JSON Schema
   a `Literal` stays an inline `enum` with its description, which the Anthropic SDK
   keeps for structured outputs, while a `StrEnum` becomes a `$ref` whose description
-  it drops (checked). A field using such an alias adds no description of its own: it
-  would replace the alias's. These descriptions are schema metadata the LLM reads,
-  the one exception to "no prompt strings in Python source" (ADR 0011, ADR 0015).
-  `VisualCharacter` stays a `str` whose JSON Schema lists `VISUAL_CHARACTERS` as an
-  `enum` (see `AgentSpec`).
+  it drops (checked). That description is written for the LLM (see "LLM output
+  types" below). `VisualCharacter` stays a `str` whose JSON Schema lists
+  `VISUAL_CHARACTERS` as an `enum` (see `AgentSpec`).
+
+**LLM output types.** An output type is a Pydantic model passed as `output_type` to
+`complete_structured()` (ADR 0012); the `Literal` aliases of values an LLM produces
+follow the same rules. Its JSON Schema reaches the model: the class name, the field
+names, the whole class docstring and every field description (checked). Hence one
+boundary for the text an LLM reads: the shape and meaning of the data it produces
+live in these types; the task (instructions, examples, the correction sent with a
+retry) lives in the `.md` prompts (§9). This is the one exception to "no prompt
+strings in Python source".
+
+- The class docstring is written for the LLM: one or two sentences on what the object
+  represents, with no `Attributes:` section. Output types are the one exception to
+  the `Attributes:` docstring convention. Notes for developers go in the module
+  docstring or in comments, which never reach the schema.
+- Every field has a `Field(description=...)` giving its meaning, what `None` means
+  for a nullable field, and its format when one is expected. Exception: a field typed
+  by a described alias alone adds none, since it would replace the alias's
+  description; under `list[...]` or `| None` both are kept (checked).
+- A correction text sent with a retry is prompt text and lives in a `.md` file; the
+  data the code appends to it (the list of validation failures) is not.
+- Tests: §12.
 
 ### Agents are data, not code
 
@@ -1082,7 +1101,8 @@ and user-configurable routing rules via natural language configuration.
 ## 9. Prompt management
 
 All prompts live in `backend/adjents/prompts/`. Loaded at runtime by a `PromptLoader`
-utility — never hard-coded in Python source files.
+utility — never hard-coded in Python source files. The meaning of the data an LLM
+produces is not prompt text: it lives in the output types (§3, "LLM output types").
 
 **Why external prompt files**: prompts need to be iterated on independently of code.
 A product improvement (better interview questions, better think-and-act reasoning) should
@@ -1303,6 +1323,10 @@ one WebSocket sync cycle without it being backed by a server record.
 - **pytest** + **pytest-asyncio** for all async tests
 - **Pydantic models**: each model gets a test for valid construction and at least one
   invalid case (type error, missing field)
+- **LLM output types** (§3): besides the model tests above, one test that every field
+  has a description or is typed by a described alias alone, and one that the schema
+  the client sends holds no developer note (e.g. no `Attributes:` section in the class
+  description)
 - **FastAPI endpoints**: each endpoint gets a happy-path test and at least one
   error-path test (4xx response)
 - **WebSocket handlers**: tested with `pytest-asyncio` WebSocket test client

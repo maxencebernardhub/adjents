@@ -40,8 +40,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 # `Literal` aliases, not `StrEnum`s, for the values an agent's LLM produces: a
 # `Literal` stays an inline `enum` in the JSON Schema with its description, which
 # the Anthropic SDK keeps; a `StrEnum` becomes a `$ref` whose description it drops.
-# A field using an alias must not carry its own `Field(description=...)`: it would
-# replace the alias description instead of adding to it.
+# A field typed by an alias alone must not carry its own `Field(description=...)`:
+# it would replace the alias description. Under `list[...]` or `| None`, both are
+# kept.
 
 TaskPriority = Annotated[
     Literal["low", "normal", "high", "urgent"],
