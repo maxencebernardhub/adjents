@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from pydantic import ValidationError
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from adjents.db.convert import (
@@ -138,23 +138,22 @@ class GeneratorInterview:
         if row is None:
             raise ConversationNotFoundError(conversation_id=conversation_id)
         conversation = conversation_from_table(row)
-        messages: list[Message] = []
-        missing: list[str] = []
-        for msg_id in conversation.message_ids:
-            msg_result = await self._session.exec(
-                select(MessageTable).where(MessageTable.id == msg_id)
+        msg_result = await self._session.exec(
+            select(MessageTable).where(
+                col(MessageTable.id).in_(conversation.message_ids)
             )
-            msg_row = msg_result.first()
-            if msg_row is None:
-                missing.append(msg_id)
-            else:
-                messages.append(message_from_table(msg_row))
+        )
+        # SQLite returns the rows in primary key order: `message_ids` gives the order.
+        rows_by_id = {msg_row.id: msg_row for msg_row in msg_result.all()}
+        missing = [i for i in conversation.message_ids if i not in rows_by_id]
         if missing:
             raise ConversationCorruptedError(
                 conversation_id=conversation_id, missing_message_ids=missing
             )
         self._conversation = conversation
-        self._messages = messages
+        self._messages = [
+            message_from_table(rows_by_id[i]) for i in conversation.message_ids
+        ]
 
     async def _call_llm(self, system: str, messages: list[dict[str, str]]) -> str:
         current = list(messages)

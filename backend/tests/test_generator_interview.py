@@ -1,12 +1,15 @@
 """Tests for generator.interview: GeneratorInterview."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -84,6 +87,23 @@ async def _committed[T: SQLModel](session: AsyncSession, table: type[T]) -> Sequ
     await session.rollback()
     query = select(table).execution_options(populate_existing=True)
     return (await session.exec(query)).all()
+
+
+@contextmanager
+def _recorded_sql(session: AsyncSession) -> Iterator[list[str]]:
+    """Collect every SQL statement the session's engine sends inside the block."""
+    assert isinstance(session.bind, AsyncEngine)
+    engine = session.bind.sync_engine
+    statements: list[str] = []
+
+    def record(conn: object, cursor: object, statement: str, *rest: object) -> None:
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
 
 
 # --- Fixtures ---
@@ -253,6 +273,25 @@ async def test_resume_then_reply_sends_the_stored_history_in_order(
     ]
     (row,) = await _committed(async_session, ConversationTable)
     assert len(conversation_from_table(row).message_ids) == 6
+
+
+async def test_resume_loads_the_messages_in_one_query(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    await interview.start()
+    await interview.reply("Hi, I am Alex.")
+    (row,) = await _committed(async_session, ConversationTable)
+
+    with _recorded_sql(async_session) as statements:
+        await GeneratorInterview(mock_client, loader, async_session).resume(row.id)
+
+    message_reads = [
+        s for s in statements if s.startswith("SELECT") and "FROM messages" in s
+    ]
+    assert len(message_reads) == 1
 
 
 async def test_resume_unknown_conversation_raises(
