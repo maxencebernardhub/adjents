@@ -2185,8 +2185,32 @@ commit.
 - `interview.py` 285 → 282 lines; `test_generator_interview.py` 433 → 470; 21 tests,
   841 in total. Lint, typecheck, tests green.
 
-**Stopped at:** 6.2 block 3 done (`79ea9eb`). Next: 6.2 block 4 (the smoke script on
-the production factories, F98), then 6.2b, 6.3.
+### Block 6.2.4 — smoke database (`9786e63`, 2026-12-08)
+
+- `smoke_generator_interview.py` builds its database with
+  `make_engine("sqlite+aiosqlite://")`, `create_db_and_tables()` and
+  `make_session_factory()`: the schema version guard runs and sessions keep
+  `expire_on_commit=False`, as in production (F98 fixed). The side-effect import of
+  `adjents.db.tables` is gone (`db/engine.py` registers the tables). An explicit URL
+  ignores `DATABASE_URL`, so `data/adjents.db` is never touched.
+- Checked: ruff, `MYPYPATH=scripts uv run mypy --strict`; an offline probe imports
+  the script, replaces `_load_env` with a no-op (no environment file loaded) and
+  `LLMRouter` with a fake router returning a mocked client: `run()` completes (4 mock
+  calls, `BusinessContext` created and read back, exit 0). Paid run after 6.3.
+- Script 215 → 212 lines; 841 tests. Lint, typecheck, tests green.
+
+### 6.2 closed (2026-12-08)
+
+- Findings fixed: F48, F80, F81, F84, F90, F98; decisions 6.2-A and 6.2-B applied
+  (`ConversationNotFoundError` moved forward from 6.3).
+- Technical debt: the N `SELECT`s entry marked done; the F30 entry now names
+  `_persist_messages()` instead of stale line numbers.
+- `interview.py` 244 → 282 lines; `test_generator_interview.py` 330 → 470, 17 → 21
+  tests; 837 → 841 in total.
+
+**Stopped at:** 6.2 done (`b233200` … `9786e63`). Next: propose the blocks of 6.2b
+(atomic turn C1, extraction in the closing turn and `InterviewCompletedError` C2;
+F85, F86), then 6.2b → 6.3.
 
 ---
 
@@ -2543,7 +2567,8 @@ Branch: `refactor/walkthrough-interview`
   `prompts/generator/interview.md` + `extract_business_context.md` → run
   `smoke_generator_interview.py --llm-debug` — findings F79–F104 (notes:
   `docs/walkthroughs/step-6-interview.md`)
-- [ ] 6.2 Tech debt: `resume()` N sequential SELECTs → single `WHERE id IN (...)`
+- [x] 6.2 (✅ blocks 6.2.1–6.2.4, `b233200`, `67715ed`, `1c086ca`, `79ea9eb`, `9786e63`)
+  Tech debt: `resume()` N sequential SELECTs → single `WHERE id IN (...)`
   query (TDD, test asserting the query count). The `message_ids` read-modify-write
   in the same code stays out of scope (Technical debt, MessageDispatcher — F30), but
   `_persist_messages` stops serializing `message_ids` itself
@@ -2781,7 +2806,8 @@ Branch: `feat/llm-router` — full `/feature` workflow
   restart, ADR 0004) — promote it to a cross-cutting principle (e.g. §3 Persistence
   layer) → **step 9**
 - `resume()` in `GeneratorInterview`: N sequential SELECTs (one per message) — acceptable
-  for v0.1 short conversations, replace with `WHERE id IN (...)` → **step 6.2**
+  for v0.1 short conversations, replace with `WHERE id IN (...)` → **step 6.2** (done:
+  one `IN` query reordered by `message_ids`, `1c086ca`)
 - Code review findings on team setup (B1, B2, A1–A5, N1–N3) → **step 8**
 - VISION §1.2 lists a per-agent *complexity threshold* produced by the Generator; it is
   missing from `AgentSpec` → designed in **step 5.1b** (ADR 0015: `reasoning_tier`, a
@@ -2842,7 +2868,7 @@ Branch: `feat/llm-router` — full `/feature` workflow
   nor §7 (memory lives in Chroma): SQLite source of truth with Chroma as an index, or a
   dead table → **Memory feature** (walkthrough F29)
 - Appending a message rewrites the whole `Conversation.message_ids` JSON array
-  (read-modify-write, `interview.py:176-197`), and `Message` has no
+  (read-modify-write, `GeneratorInterview._persist_messages()`), and `Message` has no
   `conversation_id`: with concurrent writers, messages would be lost →
   **MessageDispatcher** design (walkthrough F30; same code as step 6.2)
 - No schema migration strategy (`create_all` never alters an existing table) →
