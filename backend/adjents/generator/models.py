@@ -49,7 +49,7 @@ class BusinessContext(BaseModel):
         existing_tools: Tools, software or platforms the user mentioned.
         autonomy_preference: What requires human validation vs what agents may
             handle alone.
-        work_hours: The user's available hours (`WorkHours`, the type of
+        user_availability: The user's available hours (`WorkHours`, the type of
             `AgentSpec.work_hours`, since org generation copies this value into
             every agent), e.g. "18:00-23:00"; None if always available or not
             discussed.
@@ -75,6 +75,6 @@ class BusinessContext(BaseModel):
     financial_goals: str | None
     existing_tools: list[str]
     autonomy_preference: str
-    work_hours: WorkHours | None
+    user_availability: WorkHours | None
     additional_context: str | None
     created_at: AwareDatetime

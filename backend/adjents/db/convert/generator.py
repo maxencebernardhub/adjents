@@ -51,7 +51,7 @@ def business_context_to_table(bc: BusinessContext) -> BusinessContextTable:
         financial_goals=bc.financial_goals,
         existing_tools=json.dumps(bc.existing_tools),
         autonomy_preference=bc.autonomy_preference,
-        work_hours=bc.work_hours,
+        user_availability=bc.user_availability,
         additional_context=bc.additional_context,
         created_at=bc.created_at.isoformat(),
     )
@@ -74,7 +74,7 @@ def business_context_from_table(row: BusinessContextTable) -> BusinessContext:
         financial_goals=row.financial_goals,
         existing_tools=json.loads(row.existing_tools),
         autonomy_preference=row.autonomy_preference,
-        work_hours=row.work_hours,
+        user_availability=row.user_availability,
         additional_context=row.additional_context,
         created_at=datetime.fromisoformat(row.created_at),
     )

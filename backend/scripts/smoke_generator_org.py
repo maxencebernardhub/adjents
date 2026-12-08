@@ -153,7 +153,7 @@ def _make_sophie_context() -> BusinessContext:
             "Human approval required for anything involving money (>$100), "
             "personalized client communications, or pricing changes."
         ),
-        work_hours="09:00-22:00",
+        user_availability="09:00-22:00",
         additional_context=(
             "Sophie operates fully solo with no employees. "
             "Immediate priority: automate marketing and order management "

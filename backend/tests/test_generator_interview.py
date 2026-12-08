@@ -64,7 +64,7 @@ _EXTRACT_RESPONSE = json.dumps(
         "financial_goals": "100k/year",
         "existing_tools": ["Gmail"],
         "autonomy_preference": "High autonomy except external comms",
-        "work_hours": "09:00-18:00",
+        "user_availability": "09:00-18:00",
         "additional_context": None,
     }
 )

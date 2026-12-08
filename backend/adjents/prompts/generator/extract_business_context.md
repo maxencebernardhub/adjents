@@ -32,7 +32,7 @@ text of any kind.
   "financial_goals": "string or null",
   "existing_tools": ["string", "..."],
   "autonomy_preference": "string",
-  "work_hours": "string or null",
+  "user_availability": "string or null",
   "additional_context": "string or null"
 }
 ```
@@ -57,7 +57,7 @@ text of any kind.
 - `existing_tools`: tools, software, or platforms the user mentioned using; `[]` if none
 - `autonomy_preference`: narrative description of what requires human validation vs.
   what agents can handle autonomously
-- `work_hours`: user's available hours in `"HH:MM-HH:MM"` format (e.g. `"18:00-23:00"`);
+- `user_availability`: user's available hours in `"HH:MM-HH:MM"` format (e.g. `"18:00-23:00"`);
   `null` if always available or not discussed
 - `additional_context`: any other relevant information from the transcript that does not
   fit the fields above; `null` if nothing significant remains

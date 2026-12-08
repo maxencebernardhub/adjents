@@ -396,14 +396,14 @@ class BusinessContext(BaseModel):
     financial_goals: str | None
     existing_tools: list[str]
     autonomy_preference: str                 # what requires human validation
-    work_hours: WorkHours | None             # same type as AgentSpec.work_hours
+    user_availability: WorkHours | None      # same type as AgentSpec.work_hours
     additional_context: str | None
     created_at: AwareDatetime
 ```
 
-The org generation prompt makes the business context `work_hours` the default of
-every agent, hence the shared `WorkHours` type: a value the interview accepts is valid
-for an agent too.
+`user_availability` holds the user's hours, not the agents'. The org generation prompt
+still makes it the default `work_hours` of every agent, hence the shared `WorkHours`
+type: a value the interview accepts is valid for an agent too.
 
 ### `ValidationSession`
 

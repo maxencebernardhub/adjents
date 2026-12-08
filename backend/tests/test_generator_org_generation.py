@@ -322,7 +322,7 @@ def business_context() -> BusinessContext:
         financial_goals=None,
         existing_tools=["Stripe"],
         autonomy_preference="Medium autonomy",
-        work_hours="09:00-18:00",
+        user_availability="09:00-18:00",
         additional_context=None,
         created_at=datetime.now(UTC),
     )
@@ -384,6 +384,30 @@ async def test_generate_uses_high_effort(
     gen = GeneratorOrgGeneration(client, mock_prompt_loader, async_session)  # type: ignore[arg-type]
     await gen.generate(business_context)
     assert client.complete.call_args.kwargs["effort"] == "high"
+
+
+@pytest.mark.parametrize(
+    ("availability", "line"),
+    [
+        ("18:00-23:00", "User availability: 18:00-23:00"),
+        (None, "User availability: null — always active"),
+    ],
+)
+async def test_generate_labels_the_user_availability_in_the_context_message(
+    async_session: object,
+    business_context: BusinessContext,
+    mock_prompt_loader: MagicMock,
+    availability: str | None,
+    line: str,
+) -> None:
+    """The business context reaches the LLM as the first user message; the
+    availability is labelled as the user's, not as the agents' work hours."""
+    context = business_context.model_copy(update={"user_availability": availability})
+    client = _make_client(_VALID_LLM_RESPONSE)
+    gen = GeneratorOrgGeneration(client, mock_prompt_loader, async_session)  # type: ignore[arg-type]
+    await gen.generate(context)
+    content = client.complete.call_args.args[0][0]["content"]
+    assert line in content.splitlines()
 
 
 @pytest.mark.parametrize(
@@ -747,7 +771,7 @@ async def test_generate_excludes_human_covered_domain(
         financial_goals=None,
         existing_tools=[],
         autonomy_preference="Medium",
-        work_hours=None,
+        user_availability=None,
         additional_context=None,
         created_at=datetime.now(UTC),
     )

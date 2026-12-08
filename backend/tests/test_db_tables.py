@@ -143,7 +143,7 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
         "financial_goals": None,
         "existing_tools": "[]",
         "autonomy_preference": "Validation required for external comms",
-        "work_hours": None,
+        "user_availability": None,
         "additional_context": None,
         "created_at": _NOW,
     },
@@ -319,6 +319,16 @@ def test_table_columns_mirror_domain_fields(
 @pytest.mark.parametrize(
     "table", list(_VALID_ROWS), ids=[table.__name__ for table in _VALID_ROWS]
 )
+def test_valid_row_names_every_column(table: type[SQLModel]) -> None:
+    """A table class drops an unknown keyword silently (checked): a misspelt or
+    renamed key would leave a nullable column at None, unnoticed by the tests below."""
+    columns = {c.name for c in table.__table__.columns}  # type: ignore[attr-defined]
+    assert set(_VALID_ROWS[table]) == columns
+
+
+@pytest.mark.parametrize(
+    "table", list(_VALID_ROWS), ids=[table.__name__ for table in _VALID_ROWS]
+)
 async def test_complete_row_is_stored(
     async_session: AsyncSession, table: type[SQLModel]
 ) -> None:
@@ -347,7 +357,7 @@ async def test_omitted_required_column_fails_at_commit(
 # change fails the test below until SCHEMA_VERSION is bumped and this pair updated.
 _PINNED_SCHEMA = (
     2,
-    "163c7f556b7090422a410ccb1319a34dcb07e802ed168f622bfd928e4e5b28b1",
+    "25d269aeba95be0a793f83ff6f2096400a716a114a30fbe464a211693cfee543",
 )
 
 

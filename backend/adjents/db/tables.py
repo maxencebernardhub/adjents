@@ -38,7 +38,7 @@ from sqlmodel import Field, SQLModel
 
 # Stored in SQLite's `PRAGMA user_version` (0 = a database created before the
 # guard). 1 = the schema of step 5; 2 = step 6: one business context per
-# conversation.
+# conversation, `user_availability` instead of `work_hours`.
 SCHEMA_VERSION = 2
 
 
@@ -192,7 +192,7 @@ class BusinessContextTable(SQLModel, table=True):
     financial_goals: str | None
     existing_tools: str  # JSON: list[str]
     autonomy_preference: str
-    work_hours: str | None
+    user_availability: str | None
     additional_context: str | None
     created_at: str  # ISO 8601
 

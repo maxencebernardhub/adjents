@@ -195,7 +195,7 @@ async def run() -> None:
             print(f"  language          : {bc.language}")
             print(f"  legal_status      : {bc.legal_status}")
             print(f"  domains_to_staff  : {bc.domains_to_staff}")
-            print(f"  work_hours        : {bc.work_hours}")
+            print(f"  user_availability : {bc.user_availability}")
             print(f"  tasks_to_delegate : {len(bc.tasks_to_delegate)} items")
             print(f"  conversation_id   : {bc.conversation_id}")
         else:

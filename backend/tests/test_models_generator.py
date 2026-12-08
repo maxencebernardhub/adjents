@@ -25,7 +25,7 @@ def make_bc(**overrides: object) -> BusinessContext:
         "financial_goals": "2000€ net/month",
         "existing_tools": ["Gmail", "LinkedIn"],
         "autonomy_preference": "Validation required for external communications",
-        "work_hours": "18:00-23:00",
+        "user_availability": "18:00-23:00",
         "additional_context": None,
         "created_at": datetime(2026, 5, 20, tzinfo=UTC),
     }
@@ -50,24 +50,26 @@ def test_business_context_no_legal_status() -> None:
     assert bc.legal_status is None
 
 
-def test_business_context_no_work_hours() -> None:
-    bc = make_bc(work_hours=None)
-    assert bc.work_hours is None
+def test_business_context_no_user_availability() -> None:
+    bc = make_bc(user_availability=None)
+    assert bc.user_availability is None
 
 
-def test_business_context_accepts_overnight_work_hours() -> None:
+def test_business_context_accepts_overnight_user_availability() -> None:
     """Same `WorkHours` type as `AgentSpec`: an end before the start crosses
     midnight."""
-    assert make_bc(work_hours="22:00-02:00").work_hours == "22:00-02:00"
+    assert make_bc(user_availability="22:00-02:00").user_availability == "22:00-02:00"
 
 
 @pytest.mark.parametrize("value", ["evenings", "99:99-25:00", "18:00-18:00"])
-def test_business_context_rejects_invalid_work_hours(value: str) -> None:
+def test_business_context_rejects_invalid_user_availability(value: str) -> None:
     """Rejected at the interview, not only later when org generation copies the
     value into every agent."""
     with pytest.raises(ValidationError) as exc_info:
-        make_bc(work_hours=value)
-    assert {error["loc"][0] for error in exc_info.value.errors()} == {"work_hours"}
+        make_bc(user_availability=value)
+    assert {error["loc"][0] for error in exc_info.value.errors()} == {
+        "user_availability"
+    }
 
 
 def test_business_context_no_financial_goals() -> None:

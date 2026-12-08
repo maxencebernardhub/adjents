@@ -97,9 +97,9 @@ trailing text. The JSON must match exactly this schema:
   - High autonomy → 300–900 (agents wake up frequently and act independently)
   - Medium autonomy → 900–1800
   - Low autonomy / validation-heavy → 1800–3600
-- `work_hours`: use the `work_hours` value from the business context as the
-  default for all agents. Use `null` if the business context `work_hours` is null
-  (always active). You may deviate for a specific agent only if semantically
+- `work_hours`: use the `user_availability` value from the business context as the
+  default for all agents. Use `null` if the business context `user_availability` is
+  null (always active). You may deviate for a specific agent only if semantically
   justified (e.g. a customer service agent may need wider hours than the user's
   personal schedule).
 - `visual_character`: MUST be one of the exact strings listed below.
