@@ -1354,3 +1354,71 @@ The 6.2b survivor "memory updated before the commit" is killed. Tests 864 → 86
 | # | File:line | Category | Sev. | Finding → recommendation | Step |
 | --- | --- | --- | :-: | --- | --- |
 | F109 | `interview.py:115` (before the fix) | Bug | 🟢 | `start()` set the conversation on the instance before its commit: a failed first commit left an interview that looked started while nothing was stored → set it after the commit | 6.3.3 (fixed) |
+
+---
+
+## 6.3.4 — Output models (2026-12-08)
+
+Block 6.3.4 of the 6.3 plan, with TDD (commit `cfb73f1`): D2, D3b, D3c, D6 and
+implications 3–4 of D1. Every text the LLM reads (class docstrings, field and alias
+descriptions) was proposed in full and approved by the user before it was written, as
+were the developer-note markers and the prompt key change.
+
+### Probes — block 6.3.4 (`anthropic` 2.1.0, Pydantic 2.14.1)
+
+| # | Question | Result |
+| --- | --- | --- |
+| a | Schema sent | Class docstring → `description` (a class without one has none); field descriptions and the alias description on `items` sent; `additionalProperties: false`; every field `required` |
+| b | SDK text in the schema | `user_availability`'s `pattern` becomes `{pattern: ^…$}`, the description of the `string` branch of its `anyOf` |
+| c | A model validator's error | `loc == ()`, type `value_error`, message "Value error, <text>" |
+| d | F89 under the model | `"false"` → `False` (Pydantic's lax bool, correct, where `bool("false")` gave `True`); a string for the item list → `list_type`. F89 is fixed by the type |
+| e | Inheritance | `extra="forbid"` inherited; parent fields first, then the 3 own fields; an unknown key → `extra_forbidden` at the key |
+
+### What was written
+
+- `MandatoryItem`: a described `Literal` alias of the 12 keys, `availability` included;
+  the key of the availability row of `interview.md` renamed to match (its text is
+  rewritten in 6.3.6).
+- `InterviewTurn` (`extra="forbid"`, `hide_input_in_errors`): `message`,
+  `ready_to_generate`, `missing_mandatory_info`, and two model checks with constant
+  messages — an empty message, a concluding turn with missing items.
+- `BusinessContextExtraction`: the 15 fields with their descriptions (F93: the name the
+  user chose to be called by; F92 and F97: the main daily window, days and other
+  windows in `additional_context`, `None` = no regular window; F104 in `message`).
+- `BusinessContext(BusinessContextExtraction)` adds `id`, `conversation_id`,
+  `created_at`; its docstring documents those 3 fields only. The module docstring
+  holds the developer notes.
+- ARCHITECTURE §3: the `extra="forbid"` bullet in "LLM output types"; the
+  `BusinessContext` section shows both classes. Its "from the JSON returned by the
+  prompt" stays until 6.3.5 moves the call.
+- The interview does not use the new types yet. Consequence accepted with D6: until
+  6.3.5, an unknown key in the extraction JSON makes `BusinessContext(**data)` fail
+  with `InterviewError` instead of being dropped.
+
+### Tests and reds — block 6.3.4
+
+16 tests in `test_models_generator.py`: the prompt table's keys equal the alias's; a
+turn and a concluding turn accepted; the two model checks; an unknown item key; a
+string for the item list (F89); the input hidden in errors; per output type, the schema
+sent describes the class and every property, holds no developer note (`Attributes:`,
+`Args:`, `Returns:`, `Raises:`, `ADR`, `.py`, backtick, at any depth) and refuses an
+unknown key; `BusinessContext` adds only its 3 fields.
+
+- Red against a stub (the 3 names declared without constraint): 12 failures —
+  `DID NOT RAISE`, `assert None` (no description), `assert False` (no inheritance).
+- The prompt table test failed in the copy with `FileNotFoundError` (path from
+  `__file__`), not a real red; its real red came on the repository once the model
+  existed (`availability` vs `work_hours`), green after the key change.
+- Green against the stub, proven by mutation or by the opposite case: the two
+  "accepts" tests and "no developer note" (×2).
+
+### Mutations — block 6.3.4
+
+9 of 9 killed: each model check removed; `extra="ignore"` on each output type; an
+`Attributes:` section in `InterviewTurn`'s docstring; `founder_name` without a
+description; the `availability` key removed; `hide_input_in_errors` removed from
+`InterviewTurn`; `InterviewTurn` without a class docstring.
+
+Tests 869 → 885; `generator/models.py` 81 → 228 lines, `test_models_generator.py`
+151 → 320. A class docstring wrapped on two lines keeps its line break in the
+description sent; harmless, kept.
