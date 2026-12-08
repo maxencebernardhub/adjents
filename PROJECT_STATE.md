@@ -2461,8 +2461,30 @@ Details in the walkthrough, section "6.3.2 — Schema".
   `test_generator_org_generation.py` 764 → 788. Tests 846 → 863. Lint, mypy (scripts
   included), markdownlint clean.
 
-**Stopped at:** 6.3.2 done. Next: block 6.3.3 (a failing commit rolled back, decision E,
-`hide_parameters=True`, F105).
+### Block 6.3.3 — a failed commit (`d5d37a8`, `00367a1`, 2026-12-08)
+
+Details in the walkthrough, section "6.3.3 — A failed commit".
+
+- Decided: Q1 A (`InterviewCompletedError` only when the failed write carried a context
+  and one now exists; any other failure re-raised); Q2 A (two commits); F109 added; T4
+  and T5 added after the mutation run.
+- `d5d37a8` (F105): `make_engine()` sets `hide_parameters=True`; red: the
+  `IntegrityError` message quoted a row value.
+- `00367a1` (E, F109): the whole write of a turn is guarded, since `merge()` autoflushes
+  the new rows (a constraint fails there, never at the commit: `merge()` is an upsert);
+  `rollback()` on failure; memory, `_conversation` included, set after the commit only.
+  Reds: `IntegrityError` instead of `InterviewCompletedError`, then
+  `PendingRollbackError` twice. T4 (patched `commit()`, "database is locked") and T5
+  (ordinary turn failing while a context exists) green at once, each proven by a
+  mutation.
+- Mutations: 6 killed, including the 6.2b survivor "memory updated before the commit"
+  (by T4 only).
+- New finding F109 (🟢, fixed): `start()` set the conversation before its commit.
+- Sizes: `interview.py` 316 → 332 (split in 6.3.5, S), `test_generator_interview.py`
+  597 → 776, `engine.py` 252 → 257, `test_db_engine.py` 407 → 435. Tests 863 → 869.
+
+**Stopped at:** 6.3.3 done. Next: block 6.3.4 (output models: `MandatoryItem`,
+`InterviewTurn`, `BusinessContextExtraction`, `BusinessContext` inheriting).
 
 ---
 
@@ -2879,6 +2901,9 @@ Branch: `refactor/walkthrough-interview`
   - 6.3.2 done on 2026-12-08 (`f21b4c4`, `4768a68`): `UNIQUE` on
     `business_contexts.conversation_id`, `SCHEMA_VERSION` 2; `user_availability`
     rename (F92); F108 fixed
+  - 6.3.3 done on 2026-12-08 (`d5d37a8`, `00367a1`): `hide_parameters=True` (F105);
+    a failed turn write rolled back, `InterviewCompletedError` when another instance
+    concluded first (E); F109 fixed
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -3434,3 +3459,5 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-08 | (6.3.1) The D1 rule is stated in `.claude/CLAUDE.md` and in an "LLM output types" paragraph of ARCHITECTURE §3 (output types are the one exception to the `Attributes:` convention); their two tests in §12; references "ARCHITECTURE §3; ADR 0012" | §12 already lists the tests per kind of object; ADR 0012 exists and its 6.3.5 amendment adds the decision without another edit. Rejected: tests in §3 or in CLAUDE.md, §3 alone then an edit in 6.3.5, a reference to the Decisions log (moves in the interlude) |
 | 2026-12-08 | (F107) A field typed by a described `Literal` alias alone adds no description; under `list[...]` or `\| None` both descriptions are kept; the `tasks/models.py` and `agents/models.py` comments corrected in the same commit | Probe (`anthropic` 2.1.0): only the alias-alone case replaces the alias description; `list[MandatoryItem]` needs its own. Rejected: fixing the comments in 7.4 / 8.7, leaving them |
 | 2026-12-08 | (F108) A test checks that each valid test row of `test_db_tables.py` names exactly its table's columns | A table class drops an unknown keyword silently (checked): a stale key leaves a nullable column at `None` unnoticed, as the rename showed. Rejected: routing it to 6.4 or later |
+| 2026-12-08 | (6.3.3, Q1) A failed interview write raises `InterviewCompletedError` only when it carried a business context and one now exists for the conversation; any other failure is re-raised after the rollback | Only a closing turn can break "one context per conversation"; checking after every failure would report an unrelated error (a message id collision) as a completed interview. Rejected: a `SELECT` after every failure (decision E to the letter) |
+| 2026-12-08 | (F109) `start()` sets the conversation on the instance only after its commit | A failed first commit left an interview that looked started while nothing was stored. Same rule as the rest of the memory (6.2b) |
