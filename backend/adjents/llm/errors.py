@@ -13,12 +13,14 @@ SDK (mapping planned in step 10).
 Invalid output has its own error when a client validates the response against an
 expected output type: `LLMOutputValidationError`, for a complete response whose
 content fails validation. It stays outside the `LLMResponseError` family, so a
-retry loop can catch it without catching refusals or truncations.
+retry loop can catch it without catching refusals or truncations, as
+`complete_structured_with_retry()` (`llm/retry.py`) does.
 
 Entry points: `LLMResponseError`, the base class callers catch to handle every
 unusable response at once, and its two subclasses `LLMRefusalError` and
 `LLMTruncatedError`, to handle one case; `LLMOutputValidationError` for output that
-fails validation.
+fails validation; `error_location()`, the form of a failing location in that error's
+message and in the retry feedback.
 
 Related ADRs: 0012 (provider-neutral LLM call contract, amended for structured
 outputs).
@@ -124,7 +126,7 @@ class LLMOutputValidationError(Exception):
             include_input=False, include_url=False, include_context=False
         )
         failures = "; ".join(
-            f"{_location(error['loc'])}: {error['type']}" for error in errors
+            f"{error_location(error['loc'])}: {error['type']}" for error in errors
         )
         count = f"{len(errors)} error{'' if len(errors) == 1 else 's'}"
         super().__init__(
@@ -136,6 +138,10 @@ class LLMOutputValidationError(Exception):
         self.errors = errors
 
 
-def _location(loc: tuple[int | str, ...]) -> str:
-    """Dotted path of a Pydantic error location; `(root)` for the whole output."""
+def error_location(loc: tuple[int | str, ...]) -> str:
+    """Dotted path of a Pydantic error location; `(root)` for the whole output.
+
+    Shared by the error message above and the retry feedback (`llm/retry.py`), so
+    the model and the logs name a failure the same way.
+    """
     return ".".join(str(part) for part in loc) or "(root)"
