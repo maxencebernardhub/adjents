@@ -8,13 +8,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from adjents.db.convert import conversation_from_table
+from adjents.db.convert import conversation_from_table, message_from_table
 from adjents.db.tables import BusinessContextTable, ConversationTable, MessageTable
 from adjents.generator.interview import (
     ConversationCorruptedError,
@@ -24,31 +25,23 @@ from adjents.generator.interview import (
     InterviewError,
     InterviewNotStartedError,
 )
+from adjents.generator.models import InterviewTurn
 from adjents.llm.anthropic_client import AnthropicClient
-from adjents.llm.errors import LLMRefusalError
+from adjents.llm.errors import LLMOutputValidationError, LLMRefusalError
 from adjents.prompts.loader import PromptLoader
 
 # --- Test constants ---
 
-_AGENT_RESPONSE = json.dumps(
-    {
-        "message": "Hello! I am the Generator Agent. Tell me about your business.",
-        "ready_to_generate": False,
-        "missing_mandatory_info": [
-            "identity",
-            "core_activity",
-            "delegation",
-            "legal_status",
-        ],
-    }
+_AGENT_TURN = InterviewTurn(
+    message="Hello! I am the Generator Agent. Tell me about your business.",
+    ready_to_generate=False,
+    missing_mandatory_info=["identity", "core_activity", "delegation", "legal_status"],
 )
 
-_DONE_RESPONSE = json.dumps(
-    {
-        "message": "Your team is ready to be generated!",
-        "ready_to_generate": True,
-        "missing_mandatory_info": [],
-    }
+_DONE_TURN = InterviewTurn(
+    message="Your team is ready to be generated!",
+    ready_to_generate=True,
+    missing_mandatory_info=[],
 )
 
 _EXTRACT_RESPONSE = json.dumps(
@@ -71,11 +64,51 @@ _EXTRACT_RESPONSE = json.dumps(
     }
 )
 
+# The bodies of the stub prompts written by the `loader` fixture.
+_INTERVIEW_SYSTEM = "# Interview\nConduct the interview."
+_EXTRACTION_SYSTEM = "# Extract\nExtract the JSON."
+_CORRECTION = "Fix the reply."
 
-def _turn(message: str) -> str:
+# The keyword arguments of every turn call.
+_TURN_KWARGS: dict[str, object] = {
+    "output_type": InterviewTurn,
+    "effort": "medium",
+    "system": _INTERVIEW_SYSTEM,
+    "max_tokens": 16000,
+}
+
+# A complete reply that matches the schema but fails the model check.
+_CONCLUDES_WITH_MISSING = (
+    '{"message":"Let us build your team.","ready_to_generate":true,'
+    '"missing_mandatory_info":["availability"]}'
+)
+_CONCLUDES_WITH_MISSING_FEEDBACK = (
+    f"{_CORRECTION}\n\n- (root): Value error, ready_to_generate is true while "
+    "missing_mandatory_info is not empty"
+)
+
+
+def _turn(message: str) -> InterviewTurn:
     """A canned interview turn that does not conclude."""
-    return json.dumps(
-        {"message": message, "ready_to_generate": False, "missing_mandatory_info": []}
+    return InterviewTurn(
+        message=message, ready_to_generate=False, missing_mandatory_info=[]
+    )
+
+
+def _replayed(turn: InterviewTurn) -> dict[str, str]:
+    """A Generator turn as a later request replays it: its JSON object."""
+    return {"role": "assistant", "content": turn.model_dump_json()}
+
+
+def _invalid_turn(output: str) -> LLMOutputValidationError:
+    """The error the client raises for `output`, a reply failing `InterviewTurn`."""
+    with pytest.raises(ValidationError) as exc_info:
+        InterviewTurn.model_validate_json(output)
+    return LLMOutputValidationError(
+        model="m",
+        output_type="InterviewTurn",
+        output=output,
+        validation_error=exc_info.value,
     )
 
 
@@ -115,7 +148,8 @@ def _recorded_sql(session: AsyncSession) -> Iterator[list[str]]:
 @pytest.fixture
 def mock_client() -> MagicMock:
     client = MagicMock(spec=AnthropicClient)
-    client.complete = AsyncMock(return_value=_AGENT_RESPONSE)
+    client.complete_structured = AsyncMock(return_value=_AGENT_TURN)
+    client.complete = AsyncMock(return_value=_EXTRACT_RESPONSE)
     return client
 
 
@@ -124,10 +158,13 @@ def loader(tmp_path: Path) -> PromptLoader:
     prompts_dir = tmp_path / "prompts"
     (prompts_dir / "generator").mkdir(parents=True)
     (prompts_dir / "generator" / "interview.md").write_text(
-        "---\nversion: 1\n---\n# Interview\nConduct the interview."
+        f"---\nversion: 1\n---\n{_INTERVIEW_SYSTEM}"
     )
     (prompts_dir / "generator" / "extract_business_context.md").write_text(
-        "---\nversion: 1\n---\n# Extract\nExtract the JSON."
+        f"---\nversion: 1\n---\n{_EXTRACTION_SYSTEM}"
+    )
+    (prompts_dir / "generator" / "output_correction.md").write_text(
+        f"---\nversion: 1\n---\n{_CORRECTION}\n"
     )
     return PromptLoader(prompts_dir)
 
@@ -144,11 +181,21 @@ def interview(
 # --- start() ---
 
 
-async def test_start_returns_agent_message_text(
+async def test_start_returns_the_opening_turn(
     interview: GeneratorInterview,
 ) -> None:
-    result = await interview.start()
-    assert result == "Hello! I am the Generator Agent. Tell me about your business."
+    assert await interview.start() == _AGENT_TURN
+
+
+async def test_start_sends_the_kickoff_with_the_interview_prompt(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+) -> None:
+    await interview.start()
+
+    mock_client.complete_structured.assert_awaited_once_with(
+        [{"role": "user", "content": "Hello."}], **_TURN_KWARGS
+    )
 
 
 async def test_start_creates_conversation_in_db(
@@ -172,20 +219,31 @@ async def test_start_persists_two_messages(
     assert roles == {"user", "generator"}
 
 
-# --- reply() ---
-
-
-async def test_reply_returns_interview_response(
+async def test_a_generator_turn_stores_its_text_and_its_state(
     interview: GeneratorInterview,
+    async_session: AsyncSession,
 ) -> None:
+    """The text in `content`, as the user reads it; the turn's state in
+    `metadata`."""
     await interview.start()
-    response = await interview.reply("Hi, I am Alex.")
-    assert (
-        response.message
-        == "Hello! I am the Generator Agent. Tell me about your business."
-    )
-    assert response.ready_to_generate is False
-    assert isinstance(response.missing_mandatory_info, list)
+
+    rows = await _committed(async_session, MessageTable)
+    stored = {row.from_agent: message_from_table(row) for row in rows}
+    assert stored["generator"].content == _AGENT_TURN.message
+    assert stored["generator"].metadata == {
+        "ready_to_generate": False,
+        "missing_mandatory_info": [
+            "identity",
+            "core_activity",
+            "delegation",
+            "legal_status",
+        ],
+    }
+    assert stored["user"].content == "Hello."
+    assert stored["user"].metadata == {}
+
+
+# --- reply() ---
 
 
 async def test_reply_before_start_raises_without_an_llm_call(
@@ -201,7 +259,71 @@ async def test_reply_before_start_raises_without_an_llm_call(
     assert str(exc_info.value) == (
         "Interview not started: call start() or resume() first."
     )
-    mock_client.complete.assert_not_called()
+    mock_client.complete_structured.assert_not_called()
+
+
+async def test_reply_returns_the_turn(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+) -> None:
+    second = _turn("What do you do?")
+    mock_client.complete_structured.side_effect = [_AGENT_TURN, second]
+    await interview.start()
+
+    assert await interview.reply("Hi, I am Alex.") == second
+
+
+async def test_reply_sends_the_whole_history_with_the_interview_prompt(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+) -> None:
+    """Every earlier message in order, each Generator turn replayed as its JSON
+    object, then the new user message."""
+    first, second = _turn("Q1?"), _turn("Q2?")
+    mock_client.complete_structured.side_effect = [first, second, _turn("Q3?")]
+    await interview.start()
+    await interview.reply("I am Alex.")
+
+    await interview.reply("I design apps.")
+
+    mock_client.complete_structured.assert_awaited_with(
+        [
+            {"role": "user", "content": "Hello."},
+            _replayed(first),
+            {"role": "user", "content": "I am Alex."},
+            _replayed(second),
+            {"role": "user", "content": "I design apps."},
+        ],
+        **_TURN_KWARGS,
+    )
+
+
+async def test_a_replayed_turn_is_the_compact_json_of_its_fields(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+) -> None:
+    """One JSON object per earlier turn: the fields in the order of
+    `InterviewTurn`, no spaces, non-ASCII text unescaped."""
+    mock_client.complete_structured.side_effect = [
+        InterviewTurn(
+            message="Très bien, Zoé.",
+            ready_to_generate=False,
+            missing_mandatory_info=["legal_status"],
+        ),
+        _turn("Q2?"),
+    ]
+    await interview.start()
+
+    await interview.reply("Je suis auto-entrepreneuse.")
+
+    replayed = mock_client.complete_structured.await_args.args[0][1]
+    assert replayed == {
+        "role": "assistant",
+        "content": (
+            '{"message":"Très bien, Zoé.","ready_to_generate":false,'
+            '"missing_mandatory_info":["legal_status"]}'
+        ),
+    }
 
 
 async def test_reply_persists_user_and_agent_messages(
@@ -268,12 +390,10 @@ async def test_reply_with_a_failed_llm_call_stores_nothing(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete = AsyncMock(
-        side_effect=[
-            _AGENT_RESPONSE,
-            LLMRefusalError(model="m", category=None, explanation=None),
-        ]
-    )
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        LLMRefusalError(model="m", category=None, explanation=None),
+    ]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
 
@@ -291,13 +411,11 @@ async def test_reply_resent_after_a_failed_call_sends_one_user_turn(
     async_session: AsyncSession,
 ) -> None:
     first = _turn("Q1?")
-    mock_client.complete = AsyncMock(
-        side_effect=[
-            first,
-            LLMRefusalError(model="m", category=None, explanation=None),
-            _turn("Q2?"),
-        ]
-    )
+    mock_client.complete_structured.side_effect = [
+        first,
+        LLMRefusalError(model="m", category=None, explanation=None),
+        _turn("Q2?"),
+    ]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     with pytest.raises(LLMRefusalError):
@@ -305,12 +423,72 @@ async def test_reply_resent_after_a_failed_call_sends_one_user_turn(
 
     await iv.reply("Evenings, weekdays only.")
 
-    assert mock_client.complete.call_args.args[0] == [
+    assert mock_client.complete_structured.await_args.args[0] == [
         {"role": "user", "content": "Hello."},
-        {"role": "assistant", "content": first},
+        _replayed(first),
         {"role": "user", "content": "Evenings, weekdays only."},
     ]
     assert len(await _committed(async_session, MessageTable)) == 4
+
+
+# --- Invalid output ---
+
+
+async def test_an_invalid_turn_is_retried_with_the_failures(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+    async_session: AsyncSession,
+) -> None:
+    """The retry shows the model its invalid reply, then the correction prompt and
+    what failed; neither is stored nor sent with later turns."""
+    mock_client.complete_structured.side_effect = [
+        _invalid_turn(_CONCLUDES_WITH_MISSING),
+        _AGENT_TURN,
+        _turn("Q2?"),
+    ]
+
+    assert await interview.start() == _AGENT_TURN
+
+    retry = mock_client.complete_structured.await_args_list[1]
+    assert retry.args == (
+        [
+            {"role": "user", "content": "Hello."},
+            {"role": "assistant", "content": _CONCLUDES_WITH_MISSING},
+            {"role": "user", "content": _CONCLUDES_WITH_MISSING_FEEDBACK},
+        ],
+    )
+    assert retry.kwargs == _TURN_KWARGS
+    assert len(await _committed(async_session, MessageTable)) == 2
+    await interview.reply("I am Alex.")
+    assert mock_client.complete_structured.await_args.args[0] == [
+        {"role": "user", "content": "Hello."},
+        _replayed(_AGENT_TURN),
+        {"role": "user", "content": "I am Alex."},
+    ]
+
+
+async def test_a_turn_invalid_twice_raises_its_error_and_stores_nothing(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+    async_session: AsyncSession,
+) -> None:
+    """The second error propagates unchanged: its message names locations and
+    error types, never the reply."""
+    final = _invalid_turn(_CONCLUDES_WITH_MISSING)
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _invalid_turn(_CONCLUDES_WITH_MISSING),
+        final,
+    ]
+    await interview.start()
+
+    with pytest.raises(LLMOutputValidationError) as exc_info:
+        await interview.reply("Ready.")
+
+    assert exc_info.value is final
+    assert mock_client.complete_structured.await_count == 3
+    mock_client.complete.assert_not_called()
+    assert len(await _committed(async_session, MessageTable)) == 2
 
 
 # --- BusinessContext persistence ---
@@ -321,9 +499,7 @@ async def test_reply_ready_to_generate_persists_business_context(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete = AsyncMock(
-        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, _EXTRACT_RESPONSE]
-    )
+    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     response = await iv.reply("I am ready to build my team.")
@@ -332,6 +508,37 @@ async def test_reply_ready_to_generate_persists_business_context(
     rows = await _committed(async_session, BusinessContextTable)
     assert len(rows) == 1
     assert rows[0].founder_name == "Alex Chen"
+
+
+async def test_the_extraction_receives_the_whole_transcript(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+) -> None:
+    """One user turn holding every message as text, a Generator turn without its
+    state; the extraction prompt as the system prompt."""
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _turn("What do you do?"),
+        _DONE_TURN,
+    ]
+    await interview.start()
+    await interview.reply("I am Alex.")
+
+    await interview.reply("Ready.")
+
+    transcript = (
+        "User: Hello.\n\n"
+        "Agent: Hello! I am the Generator Agent. Tell me about your business.\n\n"
+        "User: I am Alex.\n\n"
+        "Agent: What do you do?\n\n"
+        "User: Ready.\n\n"
+        "Agent: Your team is ready to be generated!"
+    )
+    mock_client.complete.assert_awaited_once_with(
+        [{"role": "user", "content": transcript}],
+        effort="medium",
+        system=_EXTRACTION_SYSTEM,
+    )
 
 
 async def test_interrupted_interview_no_business_context(
@@ -349,9 +556,8 @@ async def test_failed_extraction_stores_nothing(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete = AsyncMock(
-        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, "not json"]
-    )
+    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
+    mock_client.complete.side_effect = ["not json"]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
 
@@ -367,15 +573,12 @@ async def test_closing_reply_resent_after_a_failed_extraction_creates_the_contex
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete = AsyncMock(
-        side_effect=[
-            _AGENT_RESPONSE,
-            _DONE_RESPONSE,
-            "not json",
-            _DONE_RESPONSE,
-            _EXTRACT_RESPONSE,
-        ]
-    )
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _DONE_TURN,
+    ]
+    mock_client.complete.side_effect = ["not json", _EXTRACT_RESPONSE]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     with pytest.raises(InterviewError):
@@ -383,13 +586,12 @@ async def test_closing_reply_resent_after_a_failed_extraction_creates_the_contex
 
     await iv.reply("I am ready.")
 
-    calls = mock_client.complete.call_args_list
-    assert calls[3].args[0] == [
+    assert mock_client.complete_structured.await_args_list[2].args[0] == [
         {"role": "user", "content": "Hello."},
-        {"role": "assistant", "content": _AGENT_RESPONSE},
+        _replayed(_AGENT_TURN),
         {"role": "user", "content": "I am ready."},
     ]
-    transcript = calls[4].args[0][0]["content"]
+    transcript = mock_client.complete.await_args_list[1].args[0][0]["content"]
     assert transcript.endswith(
         "User: I am ready.\n\nAgent: Your team is ready to be generated!"
     )
@@ -413,7 +615,7 @@ async def test_resume_then_reply_sends_the_stored_history_in_order(
         "adjents.generator.interview.uuid", SimpleNamespace(uuid4=lambda: next(ids))
     )
     first, second, third = _turn("Q1?"), _turn("Q2?"), _turn("Q3?")
-    mock_client.complete = AsyncMock(side_effect=[first, second, third])
+    mock_client.complete_structured.side_effect = [first, second, third]
     iv1 = GeneratorInterview(mock_client, loader, async_session)
     await iv1.start()
     await iv1.reply("I am Alex.")
@@ -423,11 +625,11 @@ async def test_resume_then_reply_sends_the_stored_history_in_order(
     await iv2.resume(row.id)
     await iv2.reply("I design apps.")
 
-    assert mock_client.complete.call_args.args[0] == [
+    assert mock_client.complete_structured.await_args.args[0] == [
         {"role": "user", "content": "Hello."},
-        {"role": "assistant", "content": first},
+        _replayed(first),
         {"role": "user", "content": "I am Alex."},
-        {"role": "assistant", "content": second},
+        _replayed(second),
         {"role": "user", "content": "I design apps."},
     ]
     (row,) = await _committed(async_session, ConversationTable)
@@ -482,33 +684,6 @@ async def test_resume_with_a_missing_message_raises(
     assert excinfo.value.missing_message_ids == [lost]
 
 
-# --- Retry logic ---
-
-
-async def test_retry_invalid_json_succeeds_on_third_attempt(
-    mock_client: MagicMock,
-    loader: PromptLoader,
-    async_session: AsyncSession,
-) -> None:
-    mock_client.complete = AsyncMock(
-        side_effect=["not json", "still not json", _AGENT_RESPONSE]
-    )
-    iv = GeneratorInterview(mock_client, loader, async_session)
-    result = await iv.start()
-    assert result == "Hello! I am the Generator Agent. Tell me about your business."
-
-
-async def test_retry_all_failed_raises_interview_error(
-    mock_client: MagicMock,
-    loader: PromptLoader,
-    async_session: AsyncSession,
-) -> None:
-    mock_client.complete = AsyncMock(return_value="not valid json at all")
-    iv = GeneratorInterview(mock_client, loader, async_session)
-    with pytest.raises(InterviewError, match="valid JSON"):
-        await iv.start()
-
-
 # --- Error handling ---
 
 
@@ -517,10 +692,8 @@ async def test_build_business_context_invalid_fields_raises_interview_error(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    bad_extract = json.dumps({"business_name": "Acme"})
-    mock_client.complete = AsyncMock(
-        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, bad_extract]
-    )
+    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
+    mock_client.complete.side_effect = [json.dumps({"business_name": "Acme"})]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     with pytest.raises(InterviewError, match="BusinessContext extraction failed"):
@@ -532,9 +705,7 @@ async def test_reply_after_the_conclusion_raises_without_an_llm_call(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete = AsyncMock(
-        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, _EXTRACT_RESPONSE]
-    )
+    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     await iv.reply("Ready.")
@@ -544,7 +715,8 @@ async def test_reply_after_the_conclusion_raises_without_an_llm_call(
         await iv.reply("One more thing.")
 
     assert excinfo.value.conversation_id == row.id
-    assert mock_client.complete.call_count == 3
+    assert mock_client.complete_structured.await_count == 2
+    assert mock_client.complete.await_count == 1
     assert len(await _committed(async_session, BusinessContextTable)) == 1
 
 
@@ -553,9 +725,7 @@ async def test_reply_after_resuming_a_completed_interview_raises(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete = AsyncMock(
-        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, _EXTRACT_RESPONSE]
-    )
+    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     await iv.reply("Ready.")
@@ -568,7 +738,8 @@ async def test_reply_after_resuming_a_completed_interview_raises(
     with pytest.raises(InterviewCompletedError):
         await resumed.reply("One more thing.")
 
-    assert mock_client.complete.call_count == 3
+    assert mock_client.complete_structured.await_count == 2
+    assert mock_client.complete.await_count == 1
     assert len(await _committed(async_session, BusinessContextTable)) == 1
 
 
@@ -595,15 +766,8 @@ async def test_closing_reply_after_another_instance_concluded_raises_completed(
 ) -> None:
     """Two instances of one conversation both conclude: the database refuses the
     second context, the turn is rolled back and the instance becomes complete."""
-    mock_client.complete = AsyncMock(
-        side_effect=[
-            _AGENT_RESPONSE,
-            _DONE_RESPONSE,
-            _EXTRACT_RESPONSE,
-            _DONE_RESPONSE,
-            _EXTRACT_RESPONSE,
-        ]
-    )
+    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN, _DONE_TURN]
+    mock_client.complete.side_effect = [_EXTRACT_RESPONSE, _EXTRACT_RESPONSE]
     first = GeneratorInterview(mock_client, loader, async_session)
     await first.start()
     (row,) = await _committed(async_session, ConversationTable)
@@ -618,7 +782,8 @@ async def test_closing_reply_after_another_instance_concluded_raises_completed(
     assert len((await async_session.exec(select(MessageTable))).all()) == 4
     with pytest.raises(InterviewCompletedError):
         await second.reply("One more thing.")
-    assert mock_client.complete.call_count == 5
+    assert mock_client.complete_structured.await_count == 3
+    assert mock_client.complete.await_count == 2
     assert len(await _committed(async_session, BusinessContextTable)) == 1
     (row,) = await _committed(async_session, ConversationTable)
     assert len(conversation_from_table(row).message_ids) == 4
@@ -634,7 +799,11 @@ async def test_reply_with_a_failed_commit_rolls_back_and_keeps_memory(
     back and re-raised; nothing of the turn is stored or kept in memory, so the
     same text can be sent again."""
     first = _turn("Q1?")
-    mock_client.complete = AsyncMock(side_effect=[first, _turn("Q2?"), _turn("Q2?")])
+    mock_client.complete_structured.side_effect = [
+        first,
+        _turn("Q2?"),
+        _turn("Q2?"),
+    ]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     async_session.add(_taken_message("taken"))
@@ -651,9 +820,9 @@ async def test_reply_with_a_failed_commit_rolls_back_and_keeps_memory(
     # No rollback before this query: it fails unless the interview rolled back.
     assert len((await async_session.exec(select(MessageTable))).all()) == 3
     await iv.reply("Evenings, weekdays only.")
-    assert mock_client.complete.call_args.args[0] == [
+    assert mock_client.complete_structured.await_args.args[0] == [
         {"role": "user", "content": "Hello."},
-        {"role": "assistant", "content": first},
+        _replayed(first),
         {"role": "user", "content": "Evenings, weekdays only."},
     ]
     assert len(await _committed(async_session, MessageTable)) == 5
@@ -682,7 +851,7 @@ async def test_start_with_a_failed_commit_leaves_the_interview_unstarted(
 
     with pytest.raises(InterviewNotStartedError):
         await iv.reply("Hello?")
-    assert mock_client.complete.call_count == 1
+    assert mock_client.complete_structured.await_count == 1
     await iv.start()
     assert len(await _committed(async_session, ConversationTable)) == 1
     assert len(await _committed(async_session, MessageTable)) == 3
@@ -699,7 +868,11 @@ async def test_reply_whose_commit_fails_keeps_memory_and_the_stored_conversation
     them, and memory stays as it was. No constraint reaches this path, hence the
     patched commit."""
     first = _turn("Q1?")
-    mock_client.complete = AsyncMock(side_effect=[first, _turn("Q2?"), _turn("Q2?")])
+    mock_client.complete_structured.side_effect = [
+        first,
+        _turn("Q2?"),
+        _turn("Q2?"),
+    ]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     locked = OperationalError("COMMIT", None, Exception("database is locked"))
@@ -712,9 +885,9 @@ async def test_reply_whose_commit_fails_keeps_memory_and_the_stored_conversation
     # No rollback before this query: it fails unless the interview rolled back.
     assert len((await async_session.exec(select(MessageTable))).all()) == 2
     await iv.reply("Evenings, weekdays only.")
-    assert mock_client.complete.call_args.args[0] == [
+    assert mock_client.complete_structured.await_args.args[0] == [
         {"role": "user", "content": "Hello."},
-        {"role": "assistant", "content": first},
+        _replayed(first),
         {"role": "user", "content": "Evenings, weekdays only."},
     ]
     assert len(await _committed(async_session, MessageTable)) == 4
@@ -730,9 +903,11 @@ async def test_ordinary_reply_failing_while_a_context_exists_raises_the_db_error
 ) -> None:
     """Only a closing turn can break "one context per conversation": another
     failure is not reported as a completed interview, even once a context exists."""
-    mock_client.complete = AsyncMock(
-        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, _EXTRACT_RESPONSE, _turn("Q?")]
-    )
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _turn("Q?"),
+    ]
     first = GeneratorInterview(mock_client, loader, async_session)
     await first.start()
     (row,) = await _committed(async_session, ConversationTable)
@@ -759,7 +934,10 @@ async def test_interview_turns_use_medium_effort(
 ) -> None:
     await interview.start()
     await interview.reply("Hi, I am Alex.")
-    efforts = [call.kwargs["effort"] for call in mock_client.complete.call_args_list]
+    efforts = [
+        call.kwargs["effort"]
+        for call in mock_client.complete_structured.await_args_list
+    ]
     assert efforts == ["medium", "medium"]
 
 
@@ -768,14 +946,11 @@ async def test_business_context_extraction_uses_medium_effort(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> None:
-    mock_client.complete = AsyncMock(
-        side_effect=[_AGENT_RESPONSE, _DONE_RESPONSE, _EXTRACT_RESPONSE]
-    )
+    mock_client.complete_structured.side_effect = [_AGENT_TURN, _DONE_TURN]
     iv = GeneratorInterview(mock_client, loader, async_session)
     await iv.start()
     await iv.reply("I am ready to build my team.")
-    extraction_call = mock_client.complete.call_args_list[-1]
-    assert extraction_call.kwargs["effort"] == "medium"
+    assert mock_client.complete.await_args.kwargs["effort"] == "medium"
 
 
 async def test_refusal_propagates_without_retry(
@@ -784,10 +959,10 @@ async def test_refusal_propagates_without_retry(
     async_session: AsyncSession,
 ) -> None:
     """Retrying a refused request would likely be refused again — and paid."""
-    mock_client.complete = AsyncMock(
-        side_effect=LLMRefusalError(model="m", category="cyber", explanation=None)
+    mock_client.complete_structured.side_effect = LLMRefusalError(
+        model="m", category="cyber", explanation=None
     )
     iv = GeneratorInterview(mock_client, loader, async_session)
     with pytest.raises(LLMRefusalError):
         await iv.start()
-    assert mock_client.complete.call_count == 1
+    assert mock_client.complete_structured.await_count == 1

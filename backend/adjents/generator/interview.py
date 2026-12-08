@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -19,24 +18,17 @@ from adjents.db.convert import (
     message_to_table,
 )
 from adjents.db.tables import BusinessContextTable, ConversationTable, MessageTable
-from adjents.generator.models import BusinessContext
+from adjents.generator.models import BusinessContext, InterviewTurn
 from adjents.llm.anthropic_client import AnthropicClient
+from adjents.llm.retry import complete_structured_with_retry
 from adjents.llm.types import Effort
 from adjents.messaging.models import Conversation, Message
 from adjents.prompts.loader import PromptLoader
 
 _GENERATOR_ID = "generator"
-_MAX_RETRIES = 3
 # Interim: moves into the router's per-role table in step 10 (ADR 0012).
 _TURN_EFFORT: Effort = "medium"
 _EXTRACTION_EFFORT: Effort = "medium"
-
-
-@dataclass
-class InterviewResponse:
-    message: str
-    ready_to_generate: bool
-    missing_mandatory_info: list[str]
 
 
 class InterviewError(Exception): ...
@@ -111,13 +103,12 @@ class GeneratorInterview:
         # holds weak references, so `merge()` updates it without a SELECT.
         self._conversation_row: ConversationTable | None = None
 
-    async def start(self) -> str:
+    async def start(self) -> InterviewTurn:
         prompt = self._loader.get("generator/interview")
         kickoff = str(prompt.frontmatter.get("kickoff_message", "Hello."))
-        raw = await self._call_llm(
+        turn = await self._next_turn(
             prompt.content, [{"role": "user", "content": kickoff}]
         )
-        response = self._parse_response(raw)
 
         # Not set on the instance yet: the interview starts once the commit succeeded.
         conversation = Conversation(
@@ -127,11 +118,11 @@ class GeneratorInterview:
             started_at=datetime.now(UTC),
         )
         kickoff_msg = self._make_message("user", _GENERATOR_ID, kickoff)
-        agent = self._make_message(_GENERATOR_ID, "user", raw)
+        agent = self._turn_message(turn)
         await self._persist_messages(conversation, [kickoff_msg, agent])
-        return response.message
+        return turn
 
-    async def reply(self, user_message: str) -> InterviewResponse:
+    async def reply(self, user_message: str) -> InterviewTurn:
         if self._conversation is None:
             raise InterviewNotStartedError()
         if self._completed:
@@ -145,23 +136,21 @@ class GeneratorInterview:
             *self._build_llm_messages(),
             {"role": "user", "content": user_message},
         ]
-        raw = await self._call_llm(system, history)
-        response = self._parse_response(raw)
+        turn = await self._next_turn(system, history)
 
-        agent_msg = self._make_message(_GENERATOR_ID, "user", raw)
-        turn = [user_msg, agent_msg]
+        exchange = [user_msg, self._turn_message(turn)]
         # The closing turn includes its product: a failed extraction stores nothing
         # either, and resending the same answer runs turn and extraction again.
         business_context = None
-        if response.ready_to_generate:
+        if turn.ready_to_generate:
             business_context = await self._build_business_context(
-                [*self._messages, *turn]
+                [*self._messages, *exchange]
             )
-        await self._persist_messages(self._conversation, turn, business_context)
+        await self._persist_messages(self._conversation, exchange, business_context)
         if business_context is not None:
             self._completed = True
 
-        return response
+        return turn
 
     async def resume(self, conversation_id: str) -> None:
         result = await self._session.exec(
@@ -191,41 +180,17 @@ class GeneratorInterview:
             message_from_table(rows_by_id[i]) for i in conversation.message_ids
         ]
 
-    async def _call_llm(self, system: str, messages: list[dict[str, str]]) -> str:
-        current = list(messages)
-        last_raw = ""
-        for attempt in range(_MAX_RETRIES):
-            last_raw = await self._client.complete(
-                current, effort=_TURN_EFFORT, system=system
-            )
-            try:
-                json.loads(last_raw)
-                return last_raw
-            except json.JSONDecodeError:
-                if attempt < _MAX_RETRIES - 1:
-                    current = [
-                        *current,
-                        {"role": "assistant", "content": last_raw},
-                        {
-                            "role": "user",
-                            "content": "Respond with a valid JSON object only.",
-                        },
-                    ]
-        raise InterviewError(
-            f"LLM failed to return valid JSON after {_MAX_RETRIES} attempts. "
-            f"Last response: {last_raw[:200]!r}"
+    async def _next_turn(
+        self, system: str, messages: list[dict[str, str]]
+    ) -> InterviewTurn:
+        return await complete_structured_with_retry(
+            self._client,
+            messages,
+            output_type=InterviewTurn,
+            effort=_TURN_EFFORT,
+            correction=self._loader.get("generator/output_correction").content,
+            system=system,
         )
-
-    def _parse_response(self, raw: str) -> InterviewResponse:
-        try:
-            data = json.loads(raw)
-            return InterviewResponse(
-                message=str(data["message"]),
-                ready_to_generate=bool(data.get("ready_to_generate", False)),
-                missing_mandatory_info=list(data.get("missing_mandatory_info", [])),
-            )
-        except (json.JSONDecodeError, KeyError, TypeError) as exc:
-            raise InterviewError(f"Invalid LLM response: {exc}") from exc
 
     def _build_llm_messages(self) -> list[dict[str, str]]:
         result: list[dict[str, str]] = []
@@ -233,16 +198,37 @@ class GeneratorInterview:
             if msg.from_agent == "user":
                 result.append({"role": "user", "content": msg.content})
             elif msg.from_agent == _GENERATOR_ID:
-                result.append({"role": "assistant", "content": msg.content})
+                # Replayed as the JSON object the model produced, rebuilt from the
+                # text and the stored state, so its input keeps the same shape.
+                turn = InterviewTurn.model_validate(
+                    {"message": msg.content, **msg.metadata}
+                )
+                result.append({"role": "assistant", "content": turn.model_dump_json()})
         return result
 
-    def _make_message(self, from_agent: str, to_agent: str, content: str) -> Message:
+    def _turn_message(self, turn: InterviewTurn) -> Message:
+        """A Generator message: the text in `content`, the turn's state in
+        `metadata`."""
+        return self._make_message(
+            _GENERATOR_ID,
+            "user",
+            turn.message,
+            metadata=turn.model_dump(mode="json", exclude={"message"}),
+        )
+
+    def _make_message(
+        self,
+        from_agent: str,
+        to_agent: str,
+        content: str,
+        metadata: dict[str, JsonValue] | None = None,
+    ) -> Message:
         return Message(
             id=str(uuid.uuid4()),
             from_agent=from_agent,
             to_agent=to_agent,
             content=content,
-            metadata={},
+            metadata=metadata or {},
             parent_message_id=None,
             created_at=datetime.now(UTC),
         )
@@ -330,10 +316,5 @@ class GeneratorInterview:
             if msg.from_agent == "user":
                 parts.append(f"User: {msg.content}")
             elif msg.from_agent == _GENERATOR_ID:
-                try:
-                    parsed = json.loads(msg.content)
-                    text = str(parsed.get("message", msg.content))
-                except json.JSONDecodeError:
-                    text = msg.content
-                parts.append(f"Agent: {text}")
+                parts.append(f"Agent: {msg.content}")
         return "\n\n".join(parts)

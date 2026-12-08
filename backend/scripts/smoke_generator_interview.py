@@ -31,7 +31,7 @@ from adjents.db.convert import business_context_from_table
 from adjents.db.engine import create_db_and_tables, make_engine, make_session_factory
 from adjents.db.tables import BusinessContextTable
 from adjents.generator.interview import GeneratorInterview, InterviewError
-from adjents.llm.errors import LLMResponseError
+from adjents.llm.errors import LLMOutputValidationError, LLMResponseError
 from adjents.prompts.loader import PromptLoader
 from adjents.router.router import LLMConfigError, LLMRouter
 
@@ -147,18 +147,18 @@ async def run() -> None:
 
         try:
             opening = await interview.start()
-        except (InterviewError, LLMResponseError) as exc:
+        except (InterviewError, LLMResponseError, LLMOutputValidationError) as exc:
             print(f"\nERROR during start(): {type(exc).__name__}: {exc}")
             sys.exit(1)
 
-        _print_turn("Agent  (opening)", opening)
+        _print_turn("Agent  (opening)", opening.message)
         completed = False
 
         for i, user_text in enumerate(_SCRIPTED_TURNS, 1):
             _print_turn(f"User   (turn {i})", user_text)
             try:
                 response = await interview.reply(user_text)
-            except (InterviewError, LLMResponseError) as exc:
+            except (InterviewError, LLMResponseError, LLMOutputValidationError) as exc:
                 print(f"\nERROR on turn {i}: {type(exc).__name__}: {exc}")
                 sys.exit(1)
             _print_turn(f"Agent  (turn {i})", response.message)
@@ -175,7 +175,11 @@ async def run() -> None:
                 _print_turn(f"User   (closing {j})", closing_text)
                 try:
                     response = await interview.reply(closing_text)
-                except (InterviewError, LLMResponseError) as exc:
+                except (
+                    InterviewError,
+                    LLMResponseError,
+                    LLMOutputValidationError,
+                ) as exc:
                     print(f"\nERROR on closing turn {j}: {type(exc).__name__}: {exc}")
                     sys.exit(1)
                 _print_turn(f"Agent  (closing {j})", response.message)

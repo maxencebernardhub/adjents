@@ -1192,6 +1192,7 @@ absolute path) is rejected.
 | Event | Prompt |
 | --- | --- |
 | Onboarding interview starts | `generator/interview` |
+| An interview turn returns invalid output | `generator/output_correction` |
 | Generator produces the org | `generator/org_generation` |
 | Post-generation team setup: agent introduction | `agent/intro` |
 | Post-generation team setup: extract adjustments | `agent/extract_agent_adjustments` |
