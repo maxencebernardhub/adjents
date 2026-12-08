@@ -2440,8 +2440,29 @@ Details in the walkthrough, section "6.3.1 — The D1 rule in the texts".
   and a D6 bullet in "LLM output types" → 6.3.4.
 - Checks: markdownlint clean; lint, typecheck, 846 tests green (no test change).
 
-**Stopped at:** 6.3.1 done. Next: block 6.3.2 (`UNIQUE` on
-`business_contexts.conversation_id`, then the `user_availability` rename).
+### Block 6.3.2 — schema (`f21b4c4`, `4768a68`, 2026-12-08)
+
+Details in the walkthrough, section "6.3.2 — Schema".
+
+- Probes: `Field(unique=True)` and `UniqueConstraint` give the same DDL and the same
+  SQLite message naming the column; a table class drops an unknown keyword silently.
+- `f21b4c4`: `UNIQUE` on `business_contexts.conversation_id`. Red `DID NOT RAISE`; with
+  the constraint, the DDL fingerprint test failed until `SCHEMA_VERSION` 1 → 2 (ADR 0014
+  guard proven); fingerprint pinned.
+- `4768a68`: `BusinessContext.work_hours` → `user_availability` (model, table,
+  conversions, extraction prompt, org generation label and rule line, both smoke
+  scripts, ARCHITECTURE §3); agents keep `work_hours`. Red: 41 failures + 21 errors, all
+  `work_hours — Field required`. New test of the org generation context message;
+  mutation "Work hours" label back → killed. Version kept at 2, fingerprint re-pinned.
+- F108 (🟢, found by the rename: `_VALID_ROWS` keys never checked against the columns)
+  fixed in `4768a68` with `test_valid_row_names_every_column`, red for
+  `BusinessContextTable` only before the column rename.
+- Sizes: `tables.py` 256 → 259, `test_db_tables.py` 351 → 380,
+  `test_generator_org_generation.py` 764 → 788. Tests 846 → 863. Lint, mypy (scripts
+  included), markdownlint clean.
+
+**Stopped at:** 6.3.2 done. Next: block 6.3.3 (a failing commit rolled back, decision E,
+`hide_parameters=True`, F105).
 
 ---
 
@@ -2855,6 +2876,9 @@ Branch: `refactor/walkthrough-interview`
     ARCHITECTURE §3 / §9 / §12, F107 fixed. Routed to 6.3.4: the `BusinessContext`
     text of ARCHITECTURE §3 (D2 inheritance) and a D6 (`extra="forbid"`) bullet in
     §3 "LLM output types"
+  - 6.3.2 done on 2026-12-08 (`f21b4c4`, `4768a68`): `UNIQUE` on
+    `business_contexts.conversation_id`, `SCHEMA_VERSION` 2; `user_availability`
+    rename (F92); F108 fixed
 - [ ] 6.4 Docstrings + comments
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -3409,3 +3433,4 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-08 | (F106) Sending thinking blocks back between turns is measured in 10.1 and decided with the 10.2 contract | Unmeasured benefit, certain input cost, provider-specific contract change; D4's rebuilt JSON then becomes a constraint. Rejected: now in 6.3, never |
 | 2026-12-08 | (6.3.1) The D1 rule is stated in `.claude/CLAUDE.md` and in an "LLM output types" paragraph of ARCHITECTURE §3 (output types are the one exception to the `Attributes:` convention); their two tests in §12; references "ARCHITECTURE §3; ADR 0012" | §12 already lists the tests per kind of object; ADR 0012 exists and its 6.3.5 amendment adds the decision without another edit. Rejected: tests in §3 or in CLAUDE.md, §3 alone then an edit in 6.3.5, a reference to the Decisions log (moves in the interlude) |
 | 2026-12-08 | (F107) A field typed by a described `Literal` alias alone adds no description; under `list[...]` or `\| None` both descriptions are kept; the `tasks/models.py` and `agents/models.py` comments corrected in the same commit | Probe (`anthropic` 2.1.0): only the alias-alone case replaces the alias description; `list[MandatoryItem]` needs its own. Rejected: fixing the comments in 7.4 / 8.7, leaving them |
+| 2026-12-08 | (F108) A test checks that each valid test row of `test_db_tables.py` names exactly its table's columns | A table class drops an unknown keyword silently (checked): a stale key leaves a nullable column at `None` unnoticed, as the rename showed. Rejected: routing it to 6.4 or later |
