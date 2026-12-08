@@ -2123,8 +2123,32 @@ commit.
   6.2b, whose atomic turn rewrites `_persist_messages()` on top of the `merge()`.
 - Context: a `/clear` is planned between 6.2b and 6.3 (6.3 reads many other files).
 
-**Stopped at:** decision session done (parts 1 and 2); 6.2 plan validated (4 blocks).
-Next: 6.2 block 1, then 6.2 → 6.2b → 6.3 with TDD.
+### Block 6.2.1 — characterization tests (`b233200`, 2026-12-08)
+
+- Probe first: `rollback()` then `select(...).execution_options(populate_existing=True)`
+  through `session.exec()` hides a row that is only flushed and an update that is
+  not committed, and shows a committed update.
+- `_committed(session, table)` test helper (the probe's read); used by the 6 tests
+  asserting that rows exist. `test_interrupted_interview_no_business_context` keeps
+  a same-session read: for an absence it is stricter (it also sees flushed rows).
+- `test_resume_reloads_conversation_and_messages` replaced by
+  `test_resume_then_reply_sends_the_stored_history_in_order`: exact history sent to
+  the LLM after `resume()` then `reply()`, 6 committed ids; decreasing ids
+  (`monkeypatch` on the `uuid` name of `generator.interview`) so a reload sorted by
+  id sends a reversed history. The `interview` fixture returns; no test reads a
+  private attribute; JSON columns read through `conversation_from_table()`.
+- Green from the start (characterization). 7 one-line mutations of `interview.py`,
+  all killed, file identical after each (`cmp`): no commit in `_persist_messages()`
+  (5 tests), `BusinessContext` not committed (1), participants swapped (1),
+  `message_ids` never extended (2), reload reversed, sorted by id, truncated (1
+  each). Under the `BusinessContext` mutation the duplicate test stays green: the
+  next `reply()` commits the pending row with its messages (rewritten in 6.2b).
+- `test_generator_interview.py` 330 → 367 lines; 17 tests (one replaced), 837 in
+  total. Lint, typecheck, tests green.
+
+**Stopped at:** 6.2 block 1 done (`b233200`). Next: 6.2 block 2 (`resume()`: one `IN`
+query, `ConversationCorruptedError`, `ConversationNotFoundError`), then blocks 3–4,
+6.2b, 6.3.
 
 ---
 
