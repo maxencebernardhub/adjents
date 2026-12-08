@@ -1422,3 +1422,135 @@ description; the `availability` key removed; `hide_input_in_errors` removed from
 Tests 869 → 885; `generator/models.py` 81 → 228 lines, `test_models_generator.py`
 151 → 320. A class docstring wrapped on two lines keeps its line break in the
 description sent; harmless, kept.
+
+---
+
+## 6.3.5 — Structured outputs in the interview (2026-12-08)
+
+Block 6.3.5 of the 6.3 plan, with TDD: the `llm/` retry helper (decision S), D3a, D4, D5,
+D7, F79, F82, F83, F87, F88, F91, the field sections of both prompts (D1 implication 5)
+and the ADR 0012 amendment. Every text the LLM reads (the correction prompt, the prompt
+sections removed, the resulting extraction prompt) and the amendment were proposed in
+full and approved before being written.
+
+### Decisions — block 6.3.5 (2026-12-08)
+
+The commit plan came first, with four open points; each recommendation was approved as
+proposed.
+
+- **Q1 — the helper.** `complete_structured_with_retry()` in `llm/retry.py`: the
+  client and the messages, then `output_type`, `effort`, `correction`, `system` and
+  `max_tokens` (the client's default) as keywords.
+  - Q1a, A: the client is passed (same arguments as `complete_structured()`, checked by
+    mypy; the `LLMClient` protocol of 10.2 changes one annotation). Rejected: a call
+    function (a closure per caller).
+  - Q1b, A: two attempts fixed by the code (D5's reason holds for every caller).
+    Rejected: a required `attempts` argument, a default of 2 (a silent default, the trap
+    ADR 0012 avoids for `effort`).
+  - Q1c: the retry's `user` turn is the correction, a blank line, then one
+    `- location: message` line per failure; `error_location()` (formerly `_location`)
+    becomes public in `errors.py` so that `(root)` is written once.
+  - Q1d: only `LLMOutputValidationError` is caught; the second call runs outside the
+    `except` block, so a second invalid reply is raised without the first as context.
+- **Q2 — the replayed JSON, A: `model_dump_json()`** (compact, fields in model order,
+  non-ASCII unescaped). Tests build the expected history with `model_dump_json()` from
+  the instance the mock returned (round trip `content` + `metadata`); one test pins a
+  literal holding an accented text. Rejected: `json.dumps` (`Zoé` sent back to the
+  model in a French interview, more tokens), `json.dumps(ensure_ascii=False)` (a second
+  definition of the form). The replay rebuilds the turn with `model_validate`: a
+  corrupted stored turn fails with a `ValidationError` without values, as in `db/convert`.
+- **Q3 — the commits, A**: helper, `InterviewNotStartedError`, turns, extraction, then the
+  ADR amendment in its own commit after the extraction. Departure from the plan's letter
+  ("comes with the retry code"), stated before: its correction of the 2026-11-30 point 2
+  is true only once the interview has no JSON loop left.
+- **Q4 — the `InterviewError` docstring, A**: in the extraction commit, where its last
+  direct raise disappears.
+
+### Probes — block 6.3.5 (Pydantic 2.14.1)
+
+| # | Question | Result |
+| --- | --- | --- |
+| a | Serializations of a turn holding "Très bien, Zoé." | `model_dump_json()` compact, UTF-8; `json.dumps` spaced, `é`; `ensure_ascii=False` spaced, UTF-8 |
+| b | Rebuilding a turn from `content` and `metadata` | Equal turn, identical JSON |
+| c | `errors` of invalid turns | `((), "Value error, message is empty")`; `(("extra",), "Extra inputs are not permitted")`; `(("missing_mandatory_info", 0), "Input should be 'identity', …")`; `((), "Invalid JSON: …")` |
+| d | Invalid `user_availability` | `"evenings"`: `string_pattern_mismatch`, the message quotes the regex; `"18:00-18:00"`: "Value error, start and end times must differ" (used in the tests) |
+
+### Commits — block 6.3.5
+
+| Commit | Change | Reds | Mutations |
+| --- | --- | --- | --- |
+| `742edf5` | `llm/retry.py`, `error_location()` | 11 of 11 against a stub | 9 of 9 killed |
+| `ab63128` | `InterviewNotStartedError` (constant message) | 2 against a stub; 30 unchanged | 3 of 3 killed |
+| `46f3be5` | Turns on `complete_structured()`; D3a, D4; `output_correction.md`; "Output format" out of `interview.md`; smoke script | 35 on the repository, all from the old code calling `complete()` | 11 of 11 killed |
+| `a49efea` | Extraction on `complete_structured()`; D2 construction; four sections out of `extract_business_context.md` | 12, same cause | 9 of 9 killed |
+| `b0bff60` | ADR 0012 amendment (D1, D5, D6, D7, the helper, correction of the 2026-11-30 point 2) | — | — |
+
+- Helper mutations: assistant turn dropped; failures not appended (M3's equivalent);
+  an unusable response retried; the retry inside `except` (chained); the caller's list
+  modified; no `system` on the retry; raw location; no blank line; another default
+  `max_tokens`.
+- Interview mutations: M1 (only the last turn), M2 (empty `system`, on the turns and at
+  `start()`), M3 (empty correction), no retry at all, D4 (JSON stored in `content`,
+  `message` also in `metadata`, text only replayed, spaced `json.dumps` replay), M6
+  (`conversation_id="x"`), M7 (empty transcript, Generator text dropped), a fixed `id`,
+  a fixed `created_at`, a changed extracted field, the interview prompt as the
+  extraction's `system`, the extraction without its correction or its retry, another
+  effort. The 6.1 mutations M1, M2, M3, M6 and M7 are all killed.
+- Characterization: none in the helper; in the interview only the tests that reach no
+  LLM call stayed green, each already proven.
+- The smoke script ran offline (fake router, mocked client) to the `BusinessContext`:
+  12 structured calls, no `complete()`; `mypy --strict` clean.
+
+### Corrections to the presentation — block 6.3.5
+
+- **MD041 on `output_correction.md`.** First recommendation B: a `.markdownlint.json` in
+  `prompts/` disabling MD041, to keep the approved text free of a heading. The user asked
+  whether the noise of a heading is not minor, and noted that MD041 would then protect
+  no prompt. Re-examined: the system prompts already use headings; a heading at the top
+  of the message even marks it as not coming from the user; a retry is rare; a per-file
+  exception is impossible without a comment the loader would send to the model. Revised
+  and chosen: A, `# Output correction` as the first line of the body. The noise cost was
+  overstated.
+- ARCHITECTURE §9: the approved row ("An interview turn or the extraction returns
+  invalid output") was written turn-only in the turns commit and in full in the
+  extraction commit, so that each commit states only what is true.
+- Two docstring lines over 88 characters (E501), fixed before the commits; in
+  `errors.py` the helper's mention moved to the `LLMOutputValidationError` paragraph, so
+  that "They propagate" still refers to the response errors.
+
+### What changed for the model — block 6.3.5
+
+- `interview.md` loses its "Output format" section (JSON block, field bullets, "Produce
+  nothing outside the JSON object"); the rest waits for 6.3.6.
+- `extract_business_context.md` keeps its title, its introduction and its last line; its
+  "infer from the delegation discussion" goes with the field instructions, while the
+  `domains_to_staff` description keeps "following what the user wants to delegate". The
+  contradiction with "Do not invent or infer" (A4) stays until H12 in 6.3.6.
+- A Generator turn is replayed as compact JSON rebuilt from the stored text and state,
+  no longer as the raw text the model returned (F106's constraint, routed to 10.2).
+
+### Sizes and tests — block 6.3.5
+
+| File | Lines |
+| --- | --- |
+| `generator/interview.py` | 332 → 339 → 320 → 319 |
+| `llm/retry.py` | new, 98 |
+| `llm/errors.py` | 141 → 147 |
+| `tests/test_llm_retry.py` | new, 213 |
+| `tests/test_generator_interview.py` | 776 → 793 → 968 → 1,096 |
+| `prompts/generator/interview.md` | 82 → 68 |
+| `prompts/generator/extract_business_context.md` | 70 → 13 |
+| `prompts/generator/output_correction.md` | new, 13 |
+| `scripts/smoke_generator_interview.py` | 212 → 216 |
+| ADR 0012 | 216 → 266 |
+
+Tests 885 → 896 → 897 → 902 → 904. `interview.py` stays above the 300-line review
+trigger (estimate ≈ 285, missed by the `InterviewError` docstring); it now holds one
+responsibility, the interview and its persistence. Revisited in 6.4 with the
+docstrings (≈ 360 expected, hard limit 500).
+
+### Findings — block 6.3.5
+
+No new finding; the next number stays F110. Fixed in this block: F79, F82, F83, F87,
+F88, F91 (with F89, fixed by the type in 6.3.4); the Python correction string of the
+interview is gone.
