@@ -2589,8 +2589,42 @@ Details in the walkthrough, section "6.3.7 — Interview smoke scenarios".
   Tests 905 (unchanged). Fixed: F99, F100, F101 (scenarios; the eval stays in 10.1),
   F111. Next finding: F112.
 
-**Stopped at:** 6.3.7 done. Next: block 6.3.8 (second paid run: cost re-estimated,
-approval first; `alex` first, the other scenarios decided on its result).
+### Block 6.3.8 — second paid run (`47e761c` to `5d10aec`, 2026-12-09)
+
+Details in the walkthrough, section "6.3.8 — Second paid run".
+
+- Estimate: prices checked in the docs ($4 / $20 per MTok); the structured-outputs
+  system prompt is undocumented in size (assumed ≈ 300 tokens per call); ≈ $2.10 for the
+  four scenarios, recalibrated after `alex` on the measured output (≈ 580 tokens per
+  call). Each run approved by the user just before, one at a time.
+- 7 runs, ≈ $2.77 (output measured, input estimated); every call `end_turn`, no retry,
+  at most 1,142 output tokens. `alex` 1 (v2) never concluded; `alex` 2 (v3) 13 / 13;
+  `fr` 1 12 / 13 (dash lines), `fr` 2 12 / 12 (a second sample asked by the user);
+  `noname` 1 11 / 12, `noname` 2 (v4) 12 / 12; `closing-no` 13 / 13 (its "Not yet" met
+  the third closing question: collected, then the question asked again).
+- Human reading: F92–F97, F102–F104 and H12 observed as decided in the final runs; F103
+  answered on request without figures in both `fr` runs.
+- Decided and fixed (texts approved word for word): F112 (🟢, `a009bfc`) the `alex` and
+  `fr` turns answer what the user keeps and when they review; F113 (🟢, `47e761c`) a
+  question unanswered after two asks becomes a stated, correctable assumption, prompt
+  v3; F114 (🟢, `98b01ca`) dash-led lines reported as information, only bold and
+  headings fail; F115 (🟠, `5d10aec`) the Generator proposed a name and took an
+  unrelated "yes" as accepting it: proposing a name is now forbidden, prompt v4.
+- Corrections to the presentation: F114 first deferred for a wrong reason (the report
+  does not change the model's input); a `/clear` recommended at an estimated 55 % of
+  context, the user read 42 %.
+- Sizes: `interview.md` 107 → 113, `_interview_scenarios.py` 332 → 335,
+  `smoke_generator_interview.py` 328 → 349. Tests 905 (unchanged). Next finding: F116.
+- Routed: 7.3, tasks extracted in the user's words beyond v0.1 ("Handle URSSAF
+  declarations").
+
+### 6.3 closed (2026-12-09)
+
+Blocks 6.3.0–6.3.8 done: every finding routed to 6.3 is fixed or decided, and F105,
+F107–F115, found during 6.3, are fixed (F106 routed to 10.1 and 10.2).
+
+**Stopped at:** 6.3 done. Next: 6.4 (docstrings and comments on the final code,
+with the size review of `interview.py`, 319 lines).
 
 ---
 
@@ -2965,7 +2999,8 @@ Branch: `refactor/walkthrough-interview`
     together after success); the extraction inside the closing turn's commit;
     `InterviewCompletedError` after the conclusion; completion restored from the
     `business_contexts` row
-- [ ] 6.3 Prompt audit for Claude 5.5 (patterns written for 4.x models — e.g.
+- [x] 6.3 (✅ blocks 6.3.0–6.3.8) Prompt audit for Claude 5.5 (patterns written for
+  4.x models — e.g.
   `/claude-api prompt-audit`); adopt structured outputs (step 4b) for interview turns
   and `BusinessContext` extraction; unknown keys in the extraction JSON are dropped
   silently (`BusinessContext(**data)` with Pydantic's default `extra="ignore"`) —
@@ -3022,6 +3057,9 @@ Branch: `refactor/walkthrough-interview`
   - 6.3.7 done on 2026-12-09 (`8f43524`, `fd32997`): emoji no longer banned in the
     `message` description (F111); smoke scenarios `alex`, `fr`, `noname`,
     `closing-no` with automatic checks, `resume()` exercised; F99, F100, F101 fixed
+  - 6.3.8 done on 2026-12-09 (`47e761c`, `a009bfc`, `98b01ca`, `5d10aec`): second
+    paid run, ≈ $2.77, every scenario passing in the end; F112–F115 fixed, interview
+    prompt v4
 - [ ] 6.4 Docstrings + comments
   - From 6.3.5: `interview.py` is at 319 lines (300 = review trigger, ≈ 360 expected
     with the docstrings): check that it still holds one responsibility
@@ -3091,7 +3129,10 @@ Branch: `refactor/walkthrough-org-generation`
   context; the interview announces no team (6.3.0, F102), so nothing to match; retries
   go through the `llm/` retry-with-feedback helper written in 6.3.5 (6.3.0, S). From
   6.3.6: once agents default to no window, the availability row of `interview.md`
-  may say that the agents can work outside the user's hours
+  may say that the agents can work outside the user's hours. From 6.3.8: the
+  extraction records tasks in the user's words even beyond v0.1 ("Handle URSSAF
+  declarations", while the agents only prepare them): turn such tasks into what
+  v0.1 agents can do
 - [ ] 7.4 Docstrings + comments
 - [ ] 7.5 Spec review (against the 2026-05-22 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -3594,3 +3635,6 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-09 | (F110) `start()` reading `kickoff_message` is tested with a stub kickoff; the `"Hello."` default is removed in 6.5 | The default equals the real value, so the read was unproven (surviving mutation). Rejected: routing the test to 6.5, making the key required now (touches `interview.py` and every stub) |
 | 2026-12-09 | (6.3.7, F104 revised) Emoji are allowed in interview replies; markdown stays banned, with its exact reason; the smoke counts emoji without failing | Emoji are Unicode characters a plain-text window displays as they are; the stated reason ("displays the text exactly as written") held for markdown only. Rejected: an emoji check in the smoke (first recommendation, re-examined after the user's question), keeping the ban with a tone reason |
 | 2026-12-09 | (6.3.7) Interview smoke: scripted user, four scenarios (`alex`, `fr`, `noname`, `closing-no`) kept in `scripts/_interview_scenarios.py`, one per run; the interview resumed in a new session after turn 3; checks on the outcome, never on the order of the questions | Same input at every run, comparable with run 1; `resume()` exercised for free; a paid run can stop after the first surprise. Rejected: an LLM playing the user, an `all` option, a JSON scenario file |
+| 2026-12-09 | (6.3.8, F113) After asking a question twice without an answer, the Generator states the likely answer as an assumption the user can correct and treats the item as collected | A real user who skips a question would otherwise get it at every turn (five times in a run); run 1's correctable assumption was noted as good. Rejected: fixing the smoke scenarios only |
+| 2026-12-09 | (6.3.8, F115) The Generator never proposes a name for the user to accept: only a name the user writes counts | A proposed name taken from an unrelated "yes" would have built the team under a name the user never chose (F93). Rejected: accepting it and relying on the review |
+| 2026-12-09 | (6.3.8, F114, F104 revised) The interview smoke fails on bold and headings only; dash-led lines are reported as information | A dash-led list reads as written in plain text, and the English lists, numbered, passed. Rejected: banning lists in the prompt, a run failing on a correct reply |
