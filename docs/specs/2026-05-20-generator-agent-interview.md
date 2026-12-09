@@ -1,6 +1,7 @@
 # Feature: Generator Agent — Interview
 
-> Spec date: 2026-05-20 | Status: Validated | Next: Implementation Plan
+> Spec date: 2026-05-20 | Status: Implemented; partly superseded by step 6 (2026-12-09).
+> Superseded items: see "Superseded items verified" in `docs/reviews/2026-12-09-interview-spec-review.md`.
 
 ---
 

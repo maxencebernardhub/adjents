@@ -209,7 +209,7 @@ def _build_context_message(context: BusinessContext) -> str:
         f"Financial goals: {context.financial_goals or 'N/A'}",
         f"Existing tools: {', '.join(context.existing_tools) or 'none'}",
         f"Autonomy preference: {context.autonomy_preference}",
-        f"Work hours: {context.work_hours or 'null — always active'}",
+        f"User availability: {context.user_availability or 'null — always active'}",
         f"Additional context: {context.additional_context or 'none'}",
     ]
     return "\n".join(lines)

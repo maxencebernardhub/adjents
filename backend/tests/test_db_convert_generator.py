@@ -33,7 +33,7 @@ async def test_business_context_roundtrip(async_session: AsyncSession) -> None:
         financial_goals="2000€ net/month",
         existing_tools=["Gmail", "LinkedIn"],
         autonomy_preference="Validation required for external communications",
-        work_hours="18:00-23:00",
+        user_availability="18:00-23:00",
         additional_context=None,
         created_at=datetime(2026, 5, 20, tzinfo=UTC),
     )
@@ -68,7 +68,7 @@ async def test_business_context_nullable_fields_roundtrip(
         financial_goals=None,
         existing_tools=[],
         autonomy_preference="Full autonomy",
-        work_hours=None,
+        user_availability=None,
         additional_context=None,
         created_at=datetime(2026, 5, 21, tzinfo=UTC),
     )
@@ -83,5 +83,5 @@ async def test_business_context_nullable_fields_roundtrip(
     restored = business_context_from_table(stored)
     assert restored.business_name is None
     assert restored.legal_status is None
-    assert restored.work_hours is None
+    assert restored.user_availability is None
     assert restored.existing_tools == []

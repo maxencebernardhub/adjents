@@ -2,26 +2,29 @@
 
 Raised by LLM clients when the call succeeded at the HTTP level but the response is
 unusable: declined, cut off at a limit, empty or stopped for an unexpected reason.
-Callers neither retry nor wrap them: their retry loops cover invalid output only —
-JSON that does not parse, and in org generation also a wrong schema or structure —
-and call the client outside the `try`, so LLM errors are never retried. They
-propagate to the caller's caller — today the smoke scripts, later the API layer,
-which maps refusals and truncations to distinct outcomes. Transport errors (rate
-limits, 5xx, network) are not covered here: they are still raised by the provider
-SDK (mapping planned in step 10).
+Callers neither retry nor wrap them: retries cover invalid output only. The loops of
+org generation, team setup and reconfiguration retry JSON that does not parse (org
+generation also a wrong schema or structure) and call the client outside their
+`try`; `complete_structured_with_retry()`, used by the Generator interview, catches
+`LLMOutputValidationError` only. These errors propagate to the caller's caller —
+today the smoke scripts, later the API layer, which maps refusals and truncations to
+distinct outcomes. Transport errors (rate limits, 5xx, network) are not covered
+here: they are still raised by the provider SDK (mapping planned in step 10).
 
 Invalid output has its own error when a client validates the response against an
 expected output type: `LLMOutputValidationError`, for a complete response whose
 content fails validation. It stays outside the `LLMResponseError` family, so a
-retry loop can catch it without catching refusals or truncations.
+retry loop can catch it without catching refusals or truncations, as
+`complete_structured_with_retry()` (`llm/retry.py`) does.
 
 Entry points: `LLMResponseError`, the base class callers catch to handle every
 unusable response at once, and its two subclasses `LLMRefusalError` and
 `LLMTruncatedError`, to handle one case; `LLMOutputValidationError` for output that
-fails validation.
+fails validation; `error_location()`, the form of a failing location in that error's
+message and in the retry feedback.
 
 Related ADRs: 0012 (provider-neutral LLM call contract, amended for structured
-outputs).
+outputs and the retry of invalid output).
 """
 
 from pydantic import ValidationError
@@ -124,7 +127,7 @@ class LLMOutputValidationError(Exception):
             include_input=False, include_url=False, include_context=False
         )
         failures = "; ".join(
-            f"{_location(error['loc'])}: {error['type']}" for error in errors
+            f"{error_location(error['loc'])}: {error['type']}" for error in errors
         )
         count = f"{len(errors)} error{'' if len(errors) == 1 else 's'}"
         super().__init__(
@@ -136,6 +139,10 @@ class LLMOutputValidationError(Exception):
         self.errors = errors
 
 
-def _location(loc: tuple[int | str, ...]) -> str:
-    """Dotted path of a Pydantic error location; `(root)` for the whole output."""
+def error_location(loc: tuple[int | str, ...]) -> str:
+    """Dotted path of a Pydantic error location; `(root)` for the whole output.
+
+    Shared by the error message above and the retry feedback (`llm/retry.py`), so
+    the model and the logs name a failure the same way.
+    """
     return ".".join(str(part) for part in loc) or "(root)"

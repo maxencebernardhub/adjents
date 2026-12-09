@@ -1,70 +1,28 @@
 ---
-version: 1
-description: "Extract BusinessContext JSON from a completed interview transcript"
+version: 3
+description: "Extract the business context from a completed interview transcript"
 model_hint: "claude-opus-5-5"
 ---
 
-# Extract BusinessContext from Interview Transcript
+# Extract the business context from an interview transcript
 
-You will receive the full transcript of a completed onboarding interview between a user
-and the Generator Agent. Your task is to extract the collected information into a single
-structured JSON object.
+You receive the transcript of a completed onboarding interview between a user and the
+Generator Agent. Record what the user said about themselves and their business in the
+fields of your reply. The user's team of AI agents is then designed from this record
+alone, without the transcript.
 
-## Output format
+Record what the user stated or agreed to. The transcript also holds the Generator's
+questions and suggestions: a suggestion the user did not confirm is not a fact. One
+exception: when the Generator stated an answer as its assumption, saying the user
+could correct it, and the user did not correct it, record that answer as agreed to:
+the user saw it and let it stand. Add nothing the user did not give, because a guess
+here becomes part of the team. Putting what the user said into the shape of a field
+is part of the task: grouping the tasks they delegate into domains, writing hours
+they gave as a time window, or giving the code of the language they wrote in. Adding
+a domain, a task or a figure they never mentioned is not.
 
-Return only a single valid JSON object. No markdown, no explanations, no surrounding
-text of any kind.
-
-## JSON schema
-
-```json
-{
-  "business_name": "string or null",
-  "founder_name": "string",
-  "language": "string",
-  "core_activity": "string",
-  "legal_status": "string or null",
-  "target_clients": ["string", "..."],
-  "domains_with_human_coverage": ["string", "..."],
-  "domains_to_staff": ["string", "..."],
-  "tasks_to_delegate": ["string", "..."],
-  "tasks_user_keeps": ["string", "..."],
-  "financial_goals": "string or null",
-  "existing_tools": ["string", "..."],
-  "autonomy_preference": "string",
-  "work_hours": "string or null",
-  "additional_context": "string or null"
-}
-```
-
-## Field instructions
-
-- `business_name`: the business or commercial name mentioned; `null` if the user
-  operates under their personal name or did not provide one
-- `founder_name`: the user's full name as stated in the conversation
-- `language`: ISO 639-1 code of the language used in the interview (e.g. `"fr"`, `"en"`)
-- `core_activity`: concise description of the user's main professional activity
-- `legal_status`: the user's legal/financial status; `null` if not mentioned
-- `target_clients`: each distinct client type or segment as a separate string
-- `domains_with_human_coverage`: domains already covered by humans, excluded from
-  agent generation; `[]` if none mentioned
-- `domains_to_staff`: domains where AI agents will be created; infer from the
-  delegation discussion (what the user wants to delegate)
-- `tasks_to_delegate`: specific tasks the user wants to delegate; one task per string
-- `tasks_user_keeps`: tasks the user explicitly stated they want to keep for themselves
-- `financial_goals`: narrative summary of financial objectives and constraints;
-  `null` if not discussed
-- `existing_tools`: tools, software, or platforms the user mentioned using; `[]` if none
-- `autonomy_preference`: narrative description of what requires human validation vs.
-  what agents can handle autonomously
-- `work_hours`: user's available hours in `"HH:MM-HH:MM"` format (e.g. `"18:00-23:00"`);
-  `null` if always available or not discussed
-- `additional_context`: any other relevant information from the transcript that does not
-  fit the fields above; `null` if nothing significant remains
-
-## Default values
-
-- Nullable string fields not mentioned in the transcript: `null`
-- List fields not mentioned in the transcript: `[]`
-
-Do not invent or infer information that is not explicitly present in the transcript.
+In the transcript, each message starts with "User:" or "Agent:", and the "Agent:"
+messages are the Generator's. The first "User:" message is an automatic message the
+application sends when the interview opens, not something the user wrote, and the
+Generator's opening reply is in English whatever the user's language: the user's own
+messages show the language of the interview.

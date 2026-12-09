@@ -15,7 +15,8 @@ directory; it assumes the code runs from the source tree, as `uv sync` installs 
 A relative path given in a URL stays relative to the working directory, as in
 SQLAlchemy. A plain `sqlite` URL is rewritten to the `sqlite+aiosqlite` driver. Any
 other database is refused: v0.1 runs on SQLite only (ADR 0003), and the schema
-version guard reads an SQLite pragma.
+version guard reads an SQLite pragma. The engine's error messages never quote SQL
+parameters, which hold the user's business data.
 
 `create_db_and_tables()` is the schema version guard (ADR 0014): it creates the
 tables of a new database and writes `SCHEMA_VERSION` into it, and refuses with
@@ -123,6 +124,10 @@ def _require_sqlite(url: URL) -> None:
 def make_engine(url: str | None = None) -> AsyncEngine:
     """Build an async engine; no connection is opened until it is first used.
 
+    The engine hides SQL parameters from error messages (`hide_parameters=True`):
+    rows hold the user's business data, and a failed statement's message then
+    names the statement and the constraint only. The values stay on `exc.params`.
+
     Args:
         url: Database URL. None falls back to `DATABASE_URL`, then to the default
             file (see the module docstring).
@@ -139,7 +144,7 @@ def make_engine(url: str | None = None) -> AsyncEngine:
     raw = url or os.getenv("DATABASE_URL") or f"sqlite+aiosqlite:///{_DEFAULT_DB_FILE}"
     async_url = _async_url(raw)
     _require_sqlite(async_url)
-    return create_async_engine(async_url)
+    return create_async_engine(async_url, hide_parameters=True)
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

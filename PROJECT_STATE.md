@@ -1,6 +1,6 @@
 # Project State
 
-> Updated: 2026-12-02 | Branch: feat/task-entity | Milestone: v0.1 — MVP
+> Updated: 2026-12-09 | Branch: refactor/walkthrough-interview | Milestone: v0.1 — MVP
 
 ---
 
@@ -15,10 +15,10 @@ the Next steps plan below.
 | Project scaffold | n/a | n/a | n/a | n/a | n/a | n/a | ✅ |
 | Core Pydantic models (`AgentSpec`, `AgentState`, `Message`, etc.) | n/a | n/a | ✅ | n/a | ✅ ² | ✅ ² | ✅ |
 | Database layer (SQLModel + SQLite) | n/a | n/a | ✅ | n/a | ✅ ² | ✅ ² | ✅ |
-| Generator Agent — interview | ✅ | ✅ | ✅ | ✅ | — (step 6) | ✅ ¹ | ✅ |
+| Generator Agent — interview | ✅ | ✅ | ✅ | ✅ | ✅ ³ | ✅ ³ | ✅ |
 | Generator Agent — org generation | ✅ | ✅ | ✅ | ✅ | — (step 7) | ✅ ¹ | ✅ |
 | Post-generation team setup (user ↔ agents) | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ (step 8) | ✅ |
-| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | — |
+| Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ |
 | LLM router | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | LLM clients (Ollama, Anthropic, OpenAI, Google) | — (step 10) | — | ⏳ (Anthropic only) | — | — | — | — |
 | Async message dispatcher | — | — | — | — | — | — | — |
@@ -39,6 +39,9 @@ is re-run during the walkthrough step, since the code will change significantly
 
 ² Reviewed in step 4.5 (spec) and 4.6 (code); step 4.7 fixed every finding routed to
 it. Findings routed to other steps (6–8, Technical debt) are tracked there.
+
+³ Reviewed in step 6.5 (spec and code); step 6.5 fixed every finding routed to it.
+Findings routed to other steps (10.1, 10.2, Technical debt) are tracked there.
 
 ---
 
@@ -1931,7 +1934,754 @@ and plan in two files; ADRs in `docs/decisions/`; no `make install` (locks uncha
 - `engine.py` 210 → 252 lines; 837 tests; lint, typecheck, markdownlint green; each
   commit checked alone.
 
-**Stopped at:** step 5 done (5.1–5.6). Next: push and PR, on the user's request only.
+### Merge — PR #12 (2026-12-02)
+
+- PR #12 merged on 2026-12-02 (merge commit `535dcb1`, signed by GitHub, verified
+  through the API); branch deleted locally and on GitHub.
+- PR checks: Backend 33 s, Frontend 26 s, the 3 CodeQL analyses green. The CodeQL
+  summary check, not required by `protect-main`, was still pending at the merge and
+  finished green 17 minutes later.
+- `main` checks: the 3 CodeQL analyses ran at the merge. The CI `push` run started
+  10 minutes later, during GitHub's "Incident with Webhooks and Actions" (2026-12-02,
+  16:26–20:51 UTC): Backend 36 s, Frontend 26 s, green. 5 checks, as expected
+  (`uv.lock` unchanged).
+
+**Stopped at:** step 5 complete (5.1–5.6) — PR #12 merged on 2026-12-02 (merge commit
+`535dcb1`, signed by GitHub), branch deleted, CI green on main. Next: step 6.
+
+---
+
+## Last session — 2026-12-03 (step 6 — interview walkthrough)
+
+Branch `refactor/walkthrough-interview`, created from `main` (`535dcb1`; PR #12 merged
+on 2026-12-02). Base green: lint, typecheck, 837 tests. State commit `58281a7`.
+
+### Plan (validated 2026-12-03)
+
+- 6.1 in four blocks: tests, `generator/interview.py`, the two prompts, the smoke
+  script (read, then one paid run). Notes in `docs/walkthroughs/step-6-interview.md`,
+  one `docs(walkthrough)` and one `docs(state)` commit per block.
+- One decision session for 6.2, 6.2b and 6.3 (linked: what a Generator message stores
+  changes `resume()`, the transcript and 6.2b), then 6.2 → 6.2b → 6.3 with TDD, a
+  second paid smoke run, 6.4 on the final code, 6.5.
+
+### Block 6.1.1 — interview tests (`14a76b1`)
+
+- 17 tests: mocked client (`MagicMock(spec=AnthropicClient)`, no signature check —
+  probe), real `PromptLoader` on stub prompts, real in-memory database.
+- 8 one-line mutations of `interview.py` survive (history, system prompt, retry
+  feedback, reload order, no commit at all, `conversation_id`, empty transcript,
+  missing-key default); file identical to `HEAD` after each.
+- Probe: the in-memory engine shares one connection (`StaticPool`); a second session
+  sees flushed rows, and closing it after a query rolls the first one's back →
+  prove a commit with `rollback()` then a `populate_existing` read.
+- Findings F79–F84 validated by the user: F79, F82 → 6.3; F80, F81, F84 → 6.2; F83 →
+  6.2b / 6.3. No question.
+
+### Block 6.1.2 — `generator/interview.py` (`c8f16a5`)
+
+- 10 probes with a mocked client, the real prompts and the production factories: a
+  resumed, completed interview creates a second `BusinessContext`; a failed
+  extraction is never retried; valid JSON of the wrong shape is not retried; lax
+  coercions (`"false"` → `True`); a refusal leaves the user message stored, and the
+  next request sends two `user` turns (merged into one turn, per the SDK docstring);
+  the retry error quotes the LLM reply; a `ValidationError` no longer carries input
+  values (step 4.7); `resume()` of 10 messages runs 11 `SELECT`s.
+- Plan T7 decision 5 (`session.merge()`) not implemented (same effect); correction
+  to the 6.3 plan text: F62's open part is `_call_llm`'s message, not `str(exc)`.
+- One question (the empty `InterviewError` class) → F91.
+- Findings F85–F91 validated by the user: F85, F86 → 6.2b; F87, F88, F89, F91 → 6.3;
+  F90 → 6.2.
+
+### Block 6.1.3 — interview prompts (`61a2e5d`)
+
+- Checked: the extraction prompt's hand-written schema has exactly the 15
+  `BusinessContext` fields minus `id`, `conversation_id`, `created_at`; `model_hint`
+  equals the router's `_GENERATOR_MODEL`; `work_hours` means the user's availability
+  in the interview and extraction, every agent's default active window in org
+  generation (ARCHITECTURE §3, §5), while VISION promises agents "working 24/7".
+- Findings F92–F97 validated by the user: F92 → 6.3 (decision) and 7.3; F93–F97 →
+  6.3. No question.
+
+### Block 6.1.4 — smoke script and paid run (`fd9722a`)
+
+- Read: the smoke builds its database outside the production factories (no schema
+  guard, `expire_on_commit=True`), compares no `BusinessContext` field with the
+  scenario, never runs `resume()`; one nominal English scenario. mypy `--strict` on
+  it: clean.
+- Paid run approved by the user (estimate ≈ $0.40): `--llm-debug`, base URL and custom
+  headers removed from the environment. Exit 0, 12 calls all `end_turn`, no retry,
+  11,749 output tokens (max 1,747 per call, cap 16,000), 117 s; ≈ $0.23 output
+  measured + ≈ $0.15 input estimated.
+- Observed: closing sequence followed exactly; agents announced as working during the
+  day while `work_hours` = `18:00-23:00` (F92); v0.1 limits ignored (F95); "weekdays
+  only" lost (F97); a 2-agent team announced vs 4 domains passed on; unrequested
+  legal and tax figures; markdown and emoji in `message`.
+- Two questions: the scenario's coverage → F101; Pylance on `_common` (expected, no
+  setting added).
+- Findings F98–F104 validated by the user: F98 → 6.2; F99–F104 → 6.3 (F102 also 7.3).
+  6.1 complete: F79–F104.
+
+### Decision session, part 1 — D1–D7, F92 (2026-12-03)
+
+Each decision presented with the verified facts, 2–4 options, pros and cons, one
+example under every option and a recommendation; details, probes and the rejected
+options in `docs/walkthroughs/step-6-interview.md`, section "Decisions".
+
+- D4 (C): a Generator message stores its text in `content` and the turn state
+  (`ready_to_generate`, `missing_mandatory_info`) in `metadata`; the replay rebuilds
+  today's JSON.
+- D1 (A, after the user questioned the first recommendation B): text describing the
+  shape and meaning of LLM-produced data lives in the types; task text lives in the
+  `.md` prompts. Eight implications listed in the walkthrough (rule rewritten in
+  `.claude/CLAUDE.md` and ARCHITECTURE §3, ADR 0012 amendment, output model
+  docstrings written for the LLM, two tests per output model, field sections leave
+  the prompts, 7.3, 8.5b, 10.2).
+- D3 (B, B, A): one `InterviewTurn` model returned by `start()` and `reply()`;
+  `missing_mandatory_info: list[MandatoryItem]` (`Literal` alias of the 12 keys,
+  tested against the `interview.md` table); two model checks (ready ⇒ nothing
+  missing, non-empty message).
+- D2 (A): `BusinessContext(BusinessContextExtraction)`, the extraction output model
+  holding the 15 LLM fields.
+- F92 (A): the field becomes `user_availability` (the user's hours only;
+  `SCHEMA_VERSION` 1 → 2); org generation changed in 6.3 only where the rename
+  forces it, its rule in 7.3.
+- D5 (B, A): one retry with feedback for turns and extraction; the correction text in
+  a prompt file, failures appended as data.
+- D6 (B): `extra="forbid"` on output models.
+- D7 (A): `InterviewError` root, `InterviewNotStartedError`,
+  `ConversationNotFoundError`; the final `LLMOutputValidationError` propagates
+  unchanged; constant messages (F87, F91 fixed by construction).
+- Still to decide: 6.2-A (missing message at `resume()`), 6.2-B (writing
+  `message_ids` through `db/convert`), 6.2b-C (state after a failed call, restoring
+  the completion), F101 (checking prompt behavior: smoke scenarios, step 10 eval, or
+  both).
+
+### Decision session, part 2 — 6.2-A, 6.2-B, 6.2b-C, F101 (2026-12-03)
+
+Same format as part 1; details and probes in the walkthrough, section "Decisions".
+
+- Probes: a deleted message row is accepted (no foreign key) and `resume()` reloads
+  5 of 6 messages without error, the next request sending two merged `user` turns;
+  the identity map is weak (`_WeakInstanceDict`), so `session.get()` avoids SQL only
+  while the row object is held — correction to F90's premise; `merge()` on a held row
+  sends one `UPDATE` of the changed column, and stays correct after a `rollback()`;
+  `WHERE id IN (...)` returns rows sorted by id (primary key index), not in
+  `message_ids` order; after a failed `reply()`, resending the same text sends it
+  twice in one merged turn.
+- 6.2-A (C): an id without a row raises `ConversationCorruptedError(InterviewError)`
+  (`conversation_id`, `missing_message_ids`); `ConversationNotFoundError` (D7) moves
+  forward to 6.2.
+- 6.2-B (B): `merge(conversation_to_table(...))` at every write, the instance keeping
+  the returned row; `resume()` reads the messages with one `IN` query, reordered in
+  Python.
+- 6.2b-C1 (B): a turn is atomic — user message and reply committed together after a
+  successful call, nothing stored or kept in memory on failure.
+- 6.2b-C2 (A, A): the extraction belongs to the closing turn (one commit with the
+  `BusinessContext`); `reply()` after the conclusion raises `InterviewCompletedError`;
+  `resume()` restores the completion from the `business_contexts` row; a `UNIQUE`
+  constraint on `business_contexts.conversation_id` in 6.3, with the F92 schema bump.
+- F101 (C): smoke scenarios in 6.3 (e.g. `alex`, `fr`, `noname`, `closing-no`, with
+  automatic checks on stable facts), turned into an eval in step 10.
+- One question (the undefined term "the `business_contexts` row") recorded as Q&A,
+  with the correction to the presentation.
+- Routed: eval of the interview scenarios → 10.1; the UI keeping the text of a failed
+  turn, and how the onboarding route gets the completion and the `BusinessContext`
+  after `resume()` → Technical debt (FastAPI app).
+
+### Step 6.2 plan (validated 2026-12-03)
+
+Each block follows the TDD cycle (red, minimum to green, lint / typecheck / tests,
+diff and commit messages shown to the user first) and ends with its own `docs(state)`
+commit.
+
+- **Block 1 — characterization tests (F80, F81, F84)**, green from the start, each
+  proven by a one-line mutation: a test helper reading what SQLite committed
+  (`rollback()` then `populate_existing=True`) used by the `start()` / `reply()`
+  tests (mutation M5); after `resume()`, a `reply()` sends the original history in
+  order, with ids fixed in decreasing order (`monkeypatch` on `uuid4`) so the test
+  still catches a missing reorder after the `IN` query (mutations M4, truncated
+  history); the `interview` fixture returns instead of yielding, no test reads a
+  private attribute, the column-format assertion goes through
+  `conversation_from_table()`. Commit `test(interview): prove commits and the
+  resumed history`.
+- **Block 2 — `resume()` (6.2-A, part of 6.2-B)**: red tests — one `SELECT` for the
+  messages, a deleted message → `ConversationCorruptedError` (`missing_message_ids`,
+  no LLM call), an unknown id → `ConversationNotFoundError` (`conversation_id`);
+  then one `IN` query, an id → row map walked in `message_ids` order, both classes
+  under `InterviewError`. Probe first: attaching the SQL listener through the
+  fixture's session (`async_session.bind`). Commits `feat(interview): raise typed
+  errors for a missing or corrupted conversation`, `refactor(interview): load the
+  resumed messages in one query`.
+- **Block 3 — writing the conversation (F48, F90, 6.2-B)**: red test — no `SELECT` on
+  `conversations` after `start()`; then `merge(conversation_to_table(...))`, the
+  returned row kept in `self._conversation_row`, set by `start()` and `resume()`.
+  Commit `refactor(interview): write the conversation through db/convert`.
+- **Block 4 — smoke database (F98)**: `make_engine`, `create_db_and_tables`,
+  `make_session_factory` replace `create_all` and the side-effect import; checked
+  with `MYPYPATH=scripts uv run mypy --strict` (no paid run before 6.3). Commit
+  `refactor(scripts): build the interview smoke database with the production
+  factories`.
+- Order: block 1 first, so that blocks 2 and 3 change covered code; block 3 before
+  6.2b, whose atomic turn rewrites `_persist_messages()` on top of the `merge()`.
+- Context: a `/clear` is planned between 6.2b and 6.3 (6.3 reads many other files).
+
+### Block 6.2.1 — characterization tests (`b233200`, 2026-12-08)
+
+- Probe first: `rollback()` then `select(...).execution_options(populate_existing=True)`
+  through `session.exec()` hides a row that is only flushed and an update that is
+  not committed, and shows a committed update.
+- `_committed(session, table)` test helper (the probe's read); used by the 6 tests
+  asserting that rows exist. `test_interrupted_interview_no_business_context` keeps
+  a same-session read: for an absence it is stricter (it also sees flushed rows).
+- `test_resume_reloads_conversation_and_messages` replaced by
+  `test_resume_then_reply_sends_the_stored_history_in_order`: exact history sent to
+  the LLM after `resume()` then `reply()`, 6 committed ids; decreasing ids
+  (`monkeypatch` on the `uuid` name of `generator.interview`) so a reload sorted by
+  id sends a reversed history. The `interview` fixture returns; no test reads a
+  private attribute; JSON columns read through `conversation_from_table()`.
+- Green from the start (characterization). 7 one-line mutations of `interview.py`,
+  all killed, file identical after each (`cmp`): no commit in `_persist_messages()`
+  (5 tests), `BusinessContext` not committed (1), participants swapped (1),
+  `message_ids` never extended (2), reload reversed, sorted by id, truncated (1
+  each). Under the `BusinessContext` mutation the duplicate test stays green: the
+  next `reply()` commits the pending row with its messages (rewritten in 6.2b).
+- `test_generator_interview.py` 330 → 367 lines; 17 tests (one replaced), 837 in
+  total. Lint, typecheck, tests green.
+
+### Block 6.2.2 — `resume()` (`67715ed`, `1c086ca`, 2026-12-08)
+
+- Probe first: `AsyncSession.bind` is the `AsyncEngine`; a `before_cursor_execute`
+  listener on its `sync_engine` records every statement and is removed cleanly; an
+  empty `IN ()` runs.
+- Typed errors (`67715ed`): `ConversationNotFoundError(InterviewError)`
+  (`conversation_id`) and `ConversationCorruptedError(InterviewError)`
+  (`conversation_id`, `missing_message_ids`), keyword-only, constant messages (ids
+  only). `resume()` sets `_conversation` and `_messages` only after the checks, so a
+  failed `resume()` leaves the instance unchanged (not tested). Red by collection,
+  then a real red on a scratchpad copy against a stub declaring both classes without
+  raising them: 2 failed (base `InterviewError`; `DID NOT RAISE`), 16 passed. The
+  smoke script already catches both through `InterviewError`.
+- One query (`1c086ca`): `select(MessageTable).where(col(MessageTable.id).in_(...))`,
+  rows mapped by id and rebuilt in `message_ids` order. `_recorded_sql(session)`
+  test helper (context manager around the listener). Red: `assert 4 == 1` (one
+  `SELECT` per message). Mutations, both killed, file identical after each: rows
+  kept in SQLite order (caught by the block 1 order test), missing ids not checked.
+- `interview.py` 244 → 285 lines (300 = review trigger; 6.3 rewrites most of it);
+  `test_generator_interview.py` 367 → 433; 19 tests, 839 in total. Lint, typecheck,
+  tests green.
+
+### Block 6.2.3 — writing the conversation (`79ea9eb`, 2026-12-08)
+
+- Two tests: no `SELECT` on `conversations` during a `reply()`, after `start()` and
+  after `resume()`. The second empties the session (`expunge_all()`) before resuming:
+  otherwise the first instance still holds the row and the identity map would find
+  it even if `resume()` did not keep it (a resume happens in a new session anyway).
+  Red: `assert 2 == 0` for both (one `SELECT` per write, two writes per `reply()`).
+- `_persist_messages()`: `self._conversation_row = await
+  self._session.merge(conversation_to_table(...))`, then `commit()`; the `SELECT`, the
+  insert-or-update branch and the `json.dumps` are gone (no `json.dumps` left in
+  `interview.py`: F48 fixed). `resume()` keeps the row it loaded; `__init__` declares
+  `_conversation_row` with a comment on why it is held though never read (F90 fixed).
+- Mutations, both killed, file identical after each: `resume()` not keeping the row
+  (the after-resume test), `merge()`'s row dropped (the after-`start()` test).
+- `interview.py` 285 → 282 lines; `test_generator_interview.py` 433 → 470; 21 tests,
+  841 in total. Lint, typecheck, tests green.
+
+### Block 6.2.4 — smoke database (`9786e63`, 2026-12-08)
+
+- `smoke_generator_interview.py` builds its database with
+  `make_engine("sqlite+aiosqlite://")`, `create_db_and_tables()` and
+  `make_session_factory()`: the schema version guard runs and sessions keep
+  `expire_on_commit=False`, as in production (F98 fixed). The side-effect import of
+  `adjents.db.tables` is gone (`db/engine.py` registers the tables). An explicit URL
+  ignores `DATABASE_URL`, so `data/adjents.db` is never touched.
+- Checked: ruff, `MYPYPATH=scripts uv run mypy --strict`; an offline probe imports
+  the script, replaces `_load_env` with a no-op (no environment file loaded) and
+  `LLMRouter` with a fake router returning a mocked client: `run()` completes (4 mock
+  calls, `BusinessContext` created and read back, exit 0). Paid run after 6.3.
+- Script 215 → 212 lines; 841 tests. Lint, typecheck, tests green.
+
+### 6.2 closed (2026-12-08)
+
+- Findings fixed: F48, F80, F81, F84, F90, F98; decisions 6.2-A and 6.2-B applied
+  (`ConversationNotFoundError` moved forward from 6.3).
+- Technical debt: the N `SELECT`s entry marked done; the F30 entry now names
+  `_persist_messages()` instead of stale line numbers.
+- `interview.py` 244 → 282 lines; `test_generator_interview.py` 330 → 470, 17 → 21
+  tests; 837 → 841 in total.
+
+### Question and decision — project tracking files (2026-12-08)
+
+- The user asked where to see every finding with its routing and status, and how
+  the Technical debt is scheduled and prioritized. Checked: findings are tabulated
+  with their target step in `step-4-foundations.md` (F1–F72), the step 4b code review
+  (F73–F78, the only one with a status column) and `step-6-interview.md` (F79–F104);
+  older reviews use other ids (team setup: A / B / N and T / G / D / V; step 5: C / U);
+  no file tracks a status per finding. The 44 Technical debt entries all name a
+  target (≈ 14 a planned step, ≈ 22 a future feature, ≈ 8 a trigger) but carry no
+  severity, no status, and the features have no order since the plan ends at step
+  10. `PROJECT_STATE.md` grew from 548 lines (end of May) to 3,119; 87 % is history
+  (28 Last sessions: 2,156 lines) or finished steps.
+- Decided (options, pros and cons, one example each, recommendation A): an interlude
+  after the step 6 merge, on its own branch, splits project tracking into five files
+  (see Next steps, "Interlude — Project tracking files"); findings keep their native
+  ids, qualified by their source; future reviews continue the F series.
+
+### Step 6.2b plan (validated 2026-12-08)
+
+Same cycle as 6.2; one `docs(state)` commit per block.
+
+- **Block 1 — atomic turn (C1)**: a failed `reply()` call stores nothing and resending
+  the same text sends one user turn; user message and reply written by one
+  `_persist_messages()`; memory updated only after the commit. Commit
+  `fix(interview): make a reply turn atomic`.
+- **Block 2 — extraction inside the closing turn (C2a, F86)**: a failed extraction
+  stores neither the closing turn nor a `BusinessContext`, and resending creates one;
+  the extraction runs on the transcript in memory plus the current turn, then one
+  commit; `_completed` set after it; `_build_transcript()` takes the messages.
+  Commit `fix(interview): extract the business context inside the closing turn`.
+- **Block 3 — refusal after the conclusion, restored at `resume()` (C2b, F85)**:
+  `InterviewCompletedError(InterviewError)` (`conversation_id`, constant message),
+  raised before any LLM call, also after `resume()` of a completed interview (session
+  emptied first); `resume()` sets the completion when a `business_contexts` row has
+  the conversation's id; the current duplicate test is replaced. Commit
+  `fix(interview): refuse a reply once the interview is complete`.
+- Agreed: `interview.py` will likely pass 300 lines (review trigger); its split is
+  decided in 6.3, which rewrites the module. A failing commit (needs a `rollback()`)
+  is handled in 6.3 with the `UNIQUE` constraint, which makes it testable. At the
+  6.2b closure, a short "6.2 and 6.2b — implementation" section in the walkthrough
+  points to the commits and these subsections.
+
+### Block 6.2b.1 — atomic turn (`404a9d4`, 2026-12-08)
+
+- Two tests: a refused `reply()` leaves the 2 messages of `start()` and 2
+  `message_ids` (committed read); resending the same text sends exactly
+  `[kickoff, reply, text]`, then 4 messages are stored. Red: `assert 3 == 2`; the text sent
+  twice ("Left contains one more item").
+- `reply()` builds the request from the history in memory plus the new user turn,
+  then writes user message and reply with one `_persist_messages()` (one commit per
+  turn instead of two). `_persist_messages()` builds the new `Conversation` locally,
+  commits, then updates `_conversation` and `_messages`.
+- Mutations: the user message stored before the call → killed (the target test fails
+  on `3 == 2`, checked; 15 others fail on the duplicate primary key the mutation
+  causes); the user message added to memory before the call → killed (resend test,
+  resume history test); memory updated before the commit → **survives**, as expected:
+  no test can make a commit fail yet → 6.3, with the `UNIQUE` constraint.
+- `interview.py` 282 → 285 lines; `test_generator_interview.py` 470 → 520; 23 tests,
+  843 in total. Lint, typecheck, tests green.
+
+### Block 6.2b.2 — extraction inside the closing turn (`2852dc7`, 2026-12-08)
+
+- Two tests: a concluding turn whose extraction returns invalid JSON raises
+  `InterviewError` and leaves 2 messages and no `BusinessContext` (committed read);
+  resending the same answer sends `[kickoff, reply, answer]` (memory unchanged), the
+  extraction transcript ends with the closing turn, then 4 messages and one
+  `BusinessContext` are stored. Red: `4 == 2` (closing turn stored despite the
+  failure); the resend history held 2 extra messages.
+- `reply()` runs the extraction on the messages in memory plus the current turn,
+  then one `_persist_messages(turn, business_context)` commits user message, reply
+  and context together; `_completed` is set after that commit (F86 fixed).
+  `_build_business_context()` and `_build_transcript()` take the messages.
+- Tooling trap hit again: the formatting hook removed the `business_context_to_table`
+  import between two edits, while it had no use; restored once the use was in place.
+- Mutations, all killed, file identical after each: completion set before the
+  extraction (F86 back), transcript without the current turn, context not written (3
+  tests), completion never set (duplicate test).
+- `interview.py` 285 → 295 lines; `test_generator_interview.py` 520 → 573; 25 tests,
+  845 in total. Lint, typecheck, tests green.
+
+### Block 6.2b.3 — refusal after the conclusion (`7220aca`, 2026-12-08)
+
+- Two tests replace the duplicate test (which expected a second, paid concluding
+  turn): after the conclusion, a `reply()` raises `InterviewCompletedError` (its
+  `conversation_id` checked) with still 3 LLM calls and one `BusinessContext`, on the
+  same instance and after `expunge_all()` then `resume()` in a new one. Red by
+  collection, then on a scratchpad copy against a stub: 2 failed, 24 passed — as
+  `StopAsyncIteration`, the code making a fourth LLM call after the conclusion and
+  exhausting the mock's three replies.
+- `InterviewCompletedError(InterviewError)` (`conversation_id`, keyword-only,
+  constant message); `reply()` raises it before any call, so the
+  `and not self._completed` condition of block 2 is gone; `resume()` sets `_completed`
+  when a `business_contexts` row has the conversation's id (one `SELECT`), with the
+  rest of the state, after the checks (F85 fixed).
+- Mutations, all killed, file identical after each: no refusal (2 tests), completion
+  not restored by `resume()`, completion never set by `reply()`.
+- `interview.py` 295 → **316 lines** (300 = review trigger, split decided in 6.3);
+  `test_generator_interview.py` 573 → 597; 26 tests, 846 in total. Lint, typecheck,
+  tests green.
+
+### 6.2b closed (2026-12-08)
+
+- Findings fixed: F85, F86; decision 6.2b-C applied (C1, C2a, C2b, completion from the
+  `business_contexts` row). Walkthrough: section "6.2 and 6.2b — implementation".
+- Routed to 6.3 (see its checklist item): a failing commit and its `rollback()`, with
+  the `UNIQUE` constraint that makes it testable (the "memory updated before the
+  commit" mutation survives until then); the split of `interview.py` (316 lines).
+- `interview.py` 282 → 316 lines; `test_generator_interview.py` 470 → 597, 21 → 26
+  tests; 841 → 846 in total.
+
+### Step 6.3 plan (validated 2026-12-08)
+
+Same cycle as 6.2; one `docs(state)` commit per block. Changes to the order first
+suggested (prompts after the code, texts at the end), each accepted by the user:
+
+- The audit and every prompt decision come first: F93, F97 and F102 may change a
+  field's type or nullability, hence the table, and must be known before the single
+  `SCHEMA_VERSION` bump; the field descriptions are then written once.
+- The org generation change goes into the F92 rename commit: `org_generation.py:212`
+  reads the renamed attribute, so a separate commit would not pass mypy.
+- The D1 rule (`.claude/CLAUDE.md`, ARCHITECTURE §3) precedes the code it governs;
+  the ADR 0012 amendment comes with the retry code it describes.
+- A prompt's field sections leave the `.md` in the commit that moves that call to
+  structured outputs, so a field's meaning never has two sources.
+
+Blocks:
+
+- **6.3.0 — audit and decisions (no code)**: `claude-api` skill, `prompt-audit` of
+  both interview prompts, every claim checked in the docs or the SDK sources.
+  Decisions, schema-related first: F93 (missing founder's name), F97 (shape of
+  `user_availability`), F102 (announced team), the availability item key of
+  `MandatoryItem`; then F94–F96, F103, F104 and each audit recommendation; the split
+  of `interview.py`; the error raised by a failed commit and F105 (recorded here).
+- **6.3.1 — D1 rule in the texts**: `.claude/CLAUDE.md` and ARCHITECTURE §3, wording
+  proposed first. Commit:
+  `docs: put the meaning of LLM output fields in the output types`.
+- **6.3.2 — schema**: `UNIQUE` on `business_contexts.conversation_id`,
+  `SCHEMA_VERSION` 1 → 2, commit:
+  `feat(db): allow one business context per conversation`. Then the F92 rename
+  everywhere it is read or written, org generation's label and rule line included,
+  with a new test of its context message; the version stays 2 and the fingerprint is
+  pinned again (no version 2 database exists outside the branch). Commit:
+  `fix(generator): store the user's availability, not the agents' hours`. Plus any
+  schema change decided in 6.3.0.
+- **6.3.3 — failed commit**: an existing context row makes the closing commit fail;
+  nothing stored, memory unchanged, session usable after `rollback()`. Mutations:
+  memory updated before the commit (survived since 6.2b), no `rollback()`. Commit
+  `fix(interview): roll back the session when a turn's commit fails` (with F105 if
+  decided here).
+- **6.3.4 — output models (D2, D3b/c, D6, D1 points 3–4)**: `MandatoryItem`,
+  `InterviewTurn`, `BusinessContextExtraction` (final descriptions), `BusinessContext`
+  inheriting; tests per output model (descriptions, no developer note, unknown key),
+  the two model checks, the item keys against the `interview.md` table, F89 by
+  probe. Commit:
+  `feat(generator): add the interview turn and extraction output models`.
+- **6.3.5 — structured outputs in the interview (D3a, D4, D5, D7, F79, F82, F83, F87,
+  F88, F91)**: `InterviewNotStartedError`; turns, then extraction, on
+  `complete_structured` (text in `content`, turn state in `metadata`, JSON rebuilt for
+  the replay, one retry with `prompts/generator/output_correction.md`); exact
+  messages and `system` of every call asserted; mutations M1–M3, M6, M7 replayed;
+  the split decided in 6.3.0; smoke script adapted; ADR 0012 amendment (D1, D5, D6,
+  D7), wording proposed first.
+- **6.3.6 — task text of the prompts**: decisions of 6.3.0 applied, frontmatter
+  `version` 2. Commit `feat(prompts): rewrite the interview prompts for Claude 5.5`.
+- **6.3.7 — smoke scenarios (F99–F101)**: `--scenario {alex,fr,noname,closing-no}`,
+  automatic checks, every field printed, `resume()` exercised, F100; checked offline
+  (fake router) and with `mypy --strict`. Commit:
+  `feat(scripts): add interview smoke scenarios with automatic checks`.
+- **6.3.8 — second paid run**: cost re-estimated (price re-checked, schema input
+  overhead), approval first; findings into the walkthrough; 6.3 closed.
+
+Probe (2026-12-08): a commit failing on a constraint raises an `IntegrityError` whose
+message quotes the SQL parameters, i.e. business data (`make_engine` does not set
+`hide_parameters`), and leaves the session in `PendingRollbackError` until
+`rollback()` → F105, recorded in 6.3.0.
+
+### Block 6.3.0 — prompt audit and decisions (`74de974`, 2026-12-08)
+
+Details, options and rejected alternatives in the walkthrough, section "6.3.0 — Prompt
+audit and decisions".
+
+- Audit (`claude-api` `prompt-audit`, target `claude-opus-5-5`, claims checked in the
+  docs MCP): 17 prompt findings (A1–A17: 6 high, 7 medium, 4 low) and 4 request-side
+  flags. Both prompts date from 2026-05-22 (Opus 4.7). The JSON-forcing stack and the
+  field sections go with structured outputs (D1, D3, D5); the extraction prompt
+  contradicts itself on inference; the kickoff is called "system" but sent as `user`.
+- Probe: `hide_parameters=True` hides the SQL parameters from an error's message, the
+  values staying on `exc.params`.
+- Decided: F93 A (the name the user chose to be called by, nickname accepted, asked
+  early, required — after the user questioned the first recommendation, a nullable
+  field); F97 A (one `WorkHours` window, days and other windows in
+  `additional_context`); F102 A (no team announced, domains recapped; extended: speak
+  of domains, never of agents); item key `availability`; F94 A (English opening,
+  switch at the user's first message); F96 A (after a "no", question 3 asked again);
+  F95 A (v0.1 limits stated when the topic comes up); F103 B (brief answer when asked,
+  no figure, nothing volunteered); F104 A (plain text, no emoji, prompt rewritten in
+  prose); S C (retry-with-feedback helper in `llm/`); F105 A (`hide_parameters=True`,
+  6.3.3); E C (failed commit: `InterviewCompletedError` when a context exists, else
+  re-raised after `rollback()`); F106 A (routed to 10.1 and 10.2).
+- One question (structured outputs on OpenAI and Google: designed for it, docs-checked
+  in step 4b, verified in 10.2) and two corrections to the presentation (F95 moved out
+  of the planned order without saying so; F102's consequence on agent names found late),
+  recorded in the walkthrough.
+- New findings: F105 (SQL error messages quote business data, 🟠, 6.3.3), F106
+  (thinking blocks never sent back, 🟢, 10.1 / 10.2).
+- Plan changes: no founder change in 6.3.2; 6.3.3 also carries F105 and E; 6.3.5 writes
+  the helper in `llm/`.
+- Routed: the structured availability shape (Technical debt, availability entry); the
+  interface language passed to `start()` (Technical debt, onboarding route entry); the
+  7.3 team-match check removed; 7.3 and 8.5b reuse the `llm/` helper.
+
+### Block 6.3.1 — the D1 rule in the texts (`4042ec6`, `f2d7613`, 2026-12-08)
+
+Details in the walkthrough, section "6.3.1 — The D1 rule in the texts".
+
+- Grep of every place stating the rule: `.claude/CLAUDE.md`, ARCHITECTURE §3 and §9
+  rewritten; the loader docstring unchanged (still true); specs, reviews and the
+  Decisions log left as history.
+- Rewritten: task text in the `.md` prompts, the shape and meaning of LLM-produced data
+  in the output types; ARCHITECTURE §3 gains "LLM output types" (docstring for the LLM,
+  no `Attributes:` section, a description on every field incl. what `None` means,
+  correction texts in prompt files); §9 points to it; §12 holds the two tests.
+- Probe (`transform_schema`): a field description replaces the alias description only
+  for a field typed by the alias alone; under `list[...]` or `| None` both are kept →
+  F107 (🟢), the two code comments corrected in the same commit.
+- Decided (user's approval of the proposal): tests in §12; references "ARCHITECTURE
+  §3; ADR 0012"; F107 fixed now.
+- Routed: Python correction strings (`interview.py` → 6.3.5; `org_generation.py` → 7.3;
+  `team_setup.py`, `reconfiguration.py` → 8.5b); ARCHITECTURE §3 `BusinessContext` text
+  and a D6 bullet in "LLM output types" → 6.3.4.
+- Checks: markdownlint clean; lint, typecheck, 846 tests green (no test change).
+
+### Block 6.3.2 — schema (`f21b4c4`, `4768a68`, 2026-12-08)
+
+Details in the walkthrough, section "6.3.2 — Schema".
+
+- Probes: `Field(unique=True)` and `UniqueConstraint` give the same DDL and the same
+  SQLite message naming the column; a table class drops an unknown keyword silently.
+- `f21b4c4`: `UNIQUE` on `business_contexts.conversation_id`. Red `DID NOT RAISE`; with
+  the constraint, the DDL fingerprint test failed until `SCHEMA_VERSION` 1 → 2 (ADR 0014
+  guard proven); fingerprint pinned.
+- `4768a68`: `BusinessContext.work_hours` → `user_availability` (model, table,
+  conversions, extraction prompt, org generation label and rule line, both smoke
+  scripts, ARCHITECTURE §3); agents keep `work_hours`. Red: 41 failures + 21 errors, all
+  `work_hours — Field required`. New test of the org generation context message;
+  mutation "Work hours" label back → killed. Version kept at 2, fingerprint re-pinned.
+- F108 (🟢, found by the rename: `_VALID_ROWS` keys never checked against the columns)
+  fixed in `4768a68` with `test_valid_row_names_every_column`, red for
+  `BusinessContextTable` only before the column rename.
+- Sizes: `tables.py` 256 → 259, `test_db_tables.py` 351 → 380,
+  `test_generator_org_generation.py` 764 → 788. Tests 846 → 863. Lint, mypy (scripts
+  included), markdownlint clean.
+
+### Block 6.3.3 — a failed commit (`d5d37a8`, `00367a1`, 2026-12-08)
+
+Details in the walkthrough, section "6.3.3 — A failed commit".
+
+- Decided: Q1 A (`InterviewCompletedError` only when the failed write carried a context
+  and one now exists; any other failure re-raised); Q2 A (two commits); F109 added; T4
+  and T5 added after the mutation run.
+- `d5d37a8` (F105): `make_engine()` sets `hide_parameters=True`; red: the
+  `IntegrityError` message quoted a row value.
+- `00367a1` (E, F109): the whole write of a turn is guarded, since `merge()` autoflushes
+  the new rows (a constraint fails there, never at the commit: `merge()` is an upsert);
+  `rollback()` on failure; memory, `_conversation` included, set after the commit only.
+  Reds: `IntegrityError` instead of `InterviewCompletedError`, then
+  `PendingRollbackError` twice. T4 (patched `commit()`, "database is locked") and T5
+  (ordinary turn failing while a context exists) green at once, each proven by a
+  mutation.
+- Mutations: 6 killed, including the 6.2b survivor "memory updated before the commit"
+  (by T4 only).
+- New finding F109 (🟢, fixed): `start()` set the conversation before its commit.
+- Sizes: `interview.py` 316 → 332 (split in 6.3.5, S), `test_generator_interview.py`
+  597 → 776, `engine.py` 252 → 257, `test_db_engine.py` 407 → 435. Tests 863 → 869.
+
+### Block 6.3.4 — output models (`cfb73f1`, 2026-12-08)
+
+Details in the walkthrough, section "6.3.4 — Output models".
+
+- Every LLM-facing text (class docstrings, field and alias descriptions), the
+  developer-note markers and the prompt key change approved by the user before writing.
+- Probes: a validator's error has `loc == ()`; the SDK turns `pattern` into a
+  `{pattern: …}` description inside the `anyOf`; F89 fixed by the type (`"false"` →
+  `False`, a string for the item list refused).
+- Written: `MandatoryItem` (12 keys, `availability`), `InterviewTurn` (two model checks,
+  constant messages), `BusinessContextExtraction` (15 described fields, F92, F93, F97,
+  F104), `BusinessContext` inheriting it; `extra="forbid"` on output types (D6); the
+  `interview.md` row key `availability`; ARCHITECTURE §3 (`extra="forbid"` bullet,
+  `BusinessContext` sketch with both classes).
+- 16 tests; red against a stub (12 failures), the prompt-table test red on the
+  repository (`availability` vs `work_hours`); 9 of 9 mutations killed.
+- Sizes: `generator/models.py` 81 → 228, `test_models_generator.py` 151 → 320. Tests
+  869 → 885.
+
+### Block 6.3.5 — structured outputs in the interview (`742edf5` to `b0bff60`, 2026-12-08)
+
+Details in the walkthrough, section "6.3.5 — Structured outputs in the interview".
+
+- Decided (each recommendation approved): the helper takes the client, two attempts
+  fixed by the code, feedback lines `- location: message` with `error_location()` made
+  public (Q1); the replay as `model_dump_json()`, one literal test (Q2); four code
+  commits then the ADR amendment, after the extraction (Q3, departure from the plan's
+  letter, stated); the `InterviewError` docstring in the extraction commit (Q4).
+- Probes: `json.dumps` escapes accents and adds spaces where `model_dump_json()` does
+  not; a turn rebuilds identically from `content` and `metadata`; an equal start and
+  end of `user_availability` gives a short "Value error" message.
+- `742edf5`: `complete_structured_with_retry()` in `llm/retry.py`; red 11 of 11 against
+  a stub, 9 mutations killed. `ab63128`: `InterviewNotStartedError`; 3 killed.
+- `46f3be5`: turns on `complete_structured()`, `start()` and `reply()` return
+  `InterviewTurn`, text in `content` and state in `metadata` (D4), the replay rebuilt;
+  `generator/output_correction.md` (with a `# Output correction` heading for MD041,
+  after the user questioned a lint exception for all prompts); "Output format" out of
+  `interview.md`; smoke script adapted, run offline. 35 reds, 11 mutations killed.
+- `a49efea`: the extraction on `complete_structured()`, `BusinessContext` built from
+  `BusinessContextExtraction` (D2); four field sections out of
+  `extract_business_context.md`; `InterviewError` never raised itself. 12 reds, 9
+  mutations killed. 6.1's M1, M2, M3, M6, M7 all killed.
+- `b0bff60`: ADR 0012 amended (D1, D5, D6, D7, the helper; corrects the 2026-11-30
+  point 2).
+- Fixed: F79, F82, F83, F87, F88, F91. No new finding (next: F110).
+- Sizes: `interview.py` 332 → 319 (above the 300 trigger, routed to 6.4),
+  `test_generator_interview.py` 776 → 1,096, `retry.py` new 98, `test_llm_retry.py`
+  new 213, `interview.md` 82 → 68, `extract_business_context.md` 70 → 13. Tests
+  885 → 904.
+
+### Block 6.3.6 — the interview prompts for Claude 5.5 (`ab703db`, `799609b`, 2026-12-09)
+
+Details in the walkthrough, section "6.3.6 — The interview prompts for Claude 5.5".
+
+- Every text the model reads approved word for word before writing (`interview.md` in
+  two validations, then the extraction prompt). H2 and H12, cited in 6.3.0 but kept
+  outside the repository, now recorded in the walkthrough.
+- Decided: Q1a A (`##` headings, item table kept); Q1b B (the three closing questions
+  as a numbered list of intents: the user's choice against the recommendation, an
+  exception to F104's prose for this list only); Q2 A (`kickoff_message` stays
+  `"Hello."`, described as an automatic first message); Q3 A (F110 tested now, the
+  default routed to 6.5); Q4 (extraction: task and reader, facts versus suggestions,
+  the transcript's form).
+- `ab703db`: both prompts rewritten, `version: 2`; F93–F97, F102–F104, H2 and H12
+  applied (behavior checked in 6.3.7 and 6.3.8). The availability row omits "agents may
+  work outside these hours", false until 7.3. No `models.py` description changed. No
+  red, no mutation (prompt text only).
+- `799609b` (F110, 🟢): no test wrote `kickoff_message`; the mutation reading the
+  constant survived (904 green). New test with a stub kickoff, green at once, 2
+  mutations killed.
+- Sizes: `interview.md` 68 → 107, `extract_business_context.md` 13 → 26,
+  `test_generator_interview.py` 1,096 → 1,118. Tests 904 → 905. Next finding: F111.
+- Routed: the availability row's wording → 7.3; the `"Hello."` default (F110) → 6.5.
+- Correction to the presentation: the announced prompt sizes (≈ 85 and 31 lines) were
+  wrong.
+
+### Block 6.3.7 — interview smoke scenarios (`8f43524`, `fd32997`, 2026-12-09)
+
+Details in the walkthrough, section "6.3.7 — Interview smoke scenarios".
+
+- Probe: the in-memory engine uses a `StaticPool`, so a new session sees the first
+  one's commits; the smoke resumes the interview with no LLM call.
+- Decided (each recommendation approved, Q2b after a revision): Q1 A (scripted user);
+  Q2 (four scenarios with automatic checks and a reading list); Q2b C (emoji allowed:
+  `"or emoji"` dropped from the `message` description, the smoke counts them as
+  information — the first recommendation, an emoji check, re-examined after the user's
+  question: emoji display as they are in plain text, the stated reason held for markdown
+  only); Q3 A (`resume()` after turn 3 in every scenario); Q4 B (data in
+  `scripts/_interview_scenarios.py`; a single consumer is fine, the split serves
+  readability); Q5 A (one scenario per run, `alex` by default). The scripted messages
+  approved word for word, one scenario at a time.
+- `8f43524` (F111, 🟢): the `message` description keeps the markdown ban with an exact
+  reason and drops the emoji ban. No red, no mutation (LLM text only).
+- `fd32997`: `--scenario {alex,fr,noname,closing-no}`; checks on the concluding turn,
+  items still missing after a given turn, markdown in replies (F104), the resumed
+  conversation and the extracted facts; every field printed (F99); emoji counted; exit
+  1 on a failed check; unknown expectation fields refused before any paid call (an
+  addition stated at the presentation); F100 fixed. `alex` keeps run 1's turns.
+- Offline driver (session scratchpad, mocked client, real interview, database and
+  prompts): 13 cases, each check type passing once and failing once. Not proven offline:
+  the real model's wording against the checks, whether each scenario concludes within
+  its turns, real conditions — the subject of 6.3.8.
+- Sizes: `smoke_generator_interview.py` 216 → 328, `_interview_scenarios.py` new 332.
+  Tests 905 (unchanged). Fixed: F99, F100, F101 (scenarios; the eval stays in 10.1),
+  F111. Next finding: F112.
+
+### Block 6.3.8 — second paid run (`47e761c` to `5d10aec`, 2026-12-09)
+
+Details in the walkthrough, section "6.3.8 — Second paid run".
+
+- Estimate: prices checked in the docs ($4 / $20 per MTok); the structured-outputs
+  system prompt is undocumented in size (assumed ≈ 300 tokens per call); ≈ $2.10 for the
+  four scenarios, recalibrated after `alex` on the measured output (≈ 580 tokens per
+  call). Each run approved by the user just before, one at a time.
+- 7 runs, ≈ $2.77 (output measured, input estimated); every call `end_turn`, no retry,
+  at most 1,142 output tokens. `alex` 1 (v2) never concluded; `alex` 2 (v3) 13 / 13;
+  `fr` 1 12 / 13 (dash lines), `fr` 2 12 / 12 (a second sample asked by the user);
+  `noname` 1 11 / 12, `noname` 2 (v4) 12 / 12; `closing-no` 13 / 13 (its "Not yet" met
+  the third closing question: collected, then the question asked again).
+- Human reading: F92–F97, F102–F104 and H12 observed as decided in the final runs; F103
+  answered on request without figures in both `fr` runs.
+- Decided and fixed (texts approved word for word): F112 (🟢, `a009bfc`) the `alex` and
+  `fr` turns answer what the user keeps and when they review; F113 (🟢, `47e761c`) a
+  question unanswered after two asks becomes a stated, correctable assumption, prompt
+  v3; F114 (🟢, `98b01ca`) dash-led lines reported as information, only bold and
+  headings fail; F115 (🟠, `5d10aec`) the Generator proposed a name and took an
+  unrelated "yes" as accepting it: proposing a name is now forbidden, prompt v4.
+- Corrections to the presentation: F114 first deferred for a wrong reason (the report
+  does not change the model's input); a `/clear` recommended at an estimated 55 % of
+  context, the user read 42 %.
+- Sizes: `interview.md` 107 → 113, `_interview_scenarios.py` 332 → 335,
+  `smoke_generator_interview.py` 328 → 349. Tests 905 (unchanged). Next finding: F116.
+- Routed: 7.3, tasks extracted in the user's words beyond v0.1 ("Handle URSSAF
+  declarations").
+
+### 6.3 closed (2026-12-09)
+
+Blocks 6.3.0–6.3.8 done: every finding routed to 6.3 is fixed or decided, and F105,
+F107–F115, found during 6.3, are fixed (F106 routed to 10.1 and 10.2).
+
+### Step 6.4 — docstrings and comments (`c6a4730` to `ee9c359`, 2026-12-09)
+
+Details in the walkthrough, section "6.4 — Docstrings and comments".
+
+- Same method as 4.4: every module touched by step 6 read again, every sentence
+  checked against the code, each block's text proposed in full; a syntax tree
+  comparison proved that only text changed. Four commits: `c6a4730` (`interview.py`),
+  `f2278d1` (F116–F118), `4e86608` (tests), `ee9c359` (smoke scripts).
+- Probes: a second `start()` keeps the earlier messages in memory (F119); a malformed
+  row leaves `resume()` half done (F120); the interview's commit and rollback carry
+  the rows the caller left pending in its session (now in the class docstring).
+- Decided (each recommendation approved): Q1 A (F117, F118 fixed outside the planned
+  files); Q2 A (the docstrings state the contract, F119 and F120 fixed in 6.5); Q3 A
+  (`interview.py` stays one module); Q4 B (the scripts' false sentences, a finding
+  number in a docstring, five functions documented; the reading lists keep theirs).
+- Corrections to the presentation: the size estimate (≈ 360, then 400–430; 457 on
+  the draft, decided before writing); ARCHITECTURE §1 and §9 found only after the
+  user's question; six draft sentences corrected before they were proposed.
+- Sizes: `interview.py` 319 → 457 (docstrings 34 → 170 lines),
+  `test_generator_interview.py` 1,118 → 1,154, `smoke_generator_interview.py`
+  349 → 356; other files +1 to +17. Tests 905 (unchanged). Next finding: F121.
+- Routed: F119, F120 → 6.5; a docstring of `test_generator_org_generation.py` → 7.4;
+  a decision id in a `team_setup.py` comment → 8.7; moving the interview's errors to
+  their own module → Technical debt (FastAPI app).
+
+### Step 6.5 — reviews and fixes (`907ca71` to `3aec326`, 2026-12-09)
+
+Details in the walkthrough, section "6.5 — Reviews and fixes"; reports in
+`docs/reviews/2026-12-09-interview-spec-review.md` and
+`docs/reviews/2026-12-09-interview-code-review.md`.
+
+- Spec review (`907ca71`): ⚠️ in the strict sense, no violation; 7 findings
+  (F121–F127, all 🟢). Code review (`b355a64`): approved with minor fixes; 10
+  findings (F128, F129 🟠; F130–F137 🟢). Each verified by the main session (probes,
+  mutants on the full suite): all confirmed, F137 in part.
+- Fixed, one commit each (a red first where behavior changed, then mutants): F110
+  (`56124d3`), F125 (`ffba957`), F119 (`daac218`), F120 (`f1328a9`), F124 and F131
+  (`6f358d5`), F128 (`a164677`), F129 (`64b6780`), F134 (`eb506b6`), F136
+  (`b6cd71c`), F127 (`a5dcce0`); F121, F126 and F137's `Raises:` line (`cff16b3`);
+  F122, extraction prompt version 3 (`cf74c11`); the specs' header note (`a26b067`).
+- Decided (each recommendation approved): the interview errors moved to
+  `generator/interview_errors.py` (`0761ee3`) before the fixes took `interview.py`
+  past 500 lines; `InterviewAlreadyStartedError` (F119); a stored turn no longer
+  valid raises `ValidationError` at `resume()` (F124); the specs' header note is the
+  model for 7.5 and 8.x; a resolved Technical debt entry is removed.
+- Corrections to the presentation: F127 left out of the fix order, then fixed;
+  "11 times" for 10 in the code review report; two validated docstrings corrected
+  before their commit; two plan statements; F129 committed before its diff was shown.
+- Sizes: `interview.py` 457 → 436, `interview_errors.py` new (101),
+  `test_generator_interview.py` 1,154 → 1,491, `test_generator_interview_errors.py`
+  new (62). Tests 905 → 925. Next finding: F138.
+- Routed: F122's scenario and F123 → 10.1; F130 → 10.2; F132, F133 → the F30 entry;
+  F135 → Technical debt (v0.2); F137's empty text → Technical debt (FastAPI app).
+
+**Stopped at:** step 6 complete (6.1–6.5). Next: the PR, on request; after its merge,
+the interlude (Project tracking files).
 
 ---
 
@@ -2283,19 +3033,31 @@ Branch: `feat/task-entity` — full `/feature` workflow
 
 Branch: `refactor/walkthrough-interview`
 
-- [ ] 6.1 Walkthrough: `test_generator_interview.py` → `generator/interview.py` →
+- [x] 6.1 (✅ blocks 6.1.1–6.1.4, `14a76b1`, `c8f16a5`, `61a2e5d`, `fd9722a`)
+  Walkthrough: `test_generator_interview.py` → `generator/interview.py` →
   `prompts/generator/interview.md` + `extract_business_context.md` → run
-  `smoke_generator_interview.py --llm-debug`
-- [ ] 6.2 Tech debt: `resume()` N sequential SELECTs → single `WHERE id IN (...)`
+  `smoke_generator_interview.py --llm-debug` — findings F79–F104 (notes:
+  `docs/walkthroughs/step-6-interview.md`)
+- [x] 6.2 (✅ blocks 6.2.1–6.2.4, `b233200`, `67715ed`, `1c086ca`, `79ea9eb`, `9786e63`)
+  Tech debt: `resume()` N sequential SELECTs → single `WHERE id IN (...)`
   query (TDD, test asserting the query count). The `message_ids` read-modify-write
   in the same code stays out of scope (Technical debt, MessageDispatcher — F30), but
   `_persist_messages` stops serializing `message_ids` itself
   (`row.message_ids = json.dumps(...)`, `interview.py:197`) and goes through
   `db/convert` (ADR 0002: JSON only in `db/` — step 4.5, F48)
-- [ ] 6.2b Partial state: `reply()` persists the user message before the LLM call, so a
+  - Decided on 2026-12-03 (6.2-A, 6.2-B): an id without a row raises
+    `ConversationCorruptedError`; `ConversationNotFoundError` moves here from 6.3;
+    `merge(conversation_to_table(...))` with the returned row kept by the instance
+- [x] 6.2b (✅ blocks 6.2b.1–6.2b.3, `404a9d4`, `2852dc7`, `7220aca`)
+  Partial state: `reply()` persists the user message before the LLM call, so a
   failed call (network, refusal, truncation) leaves the stored conversation ending with
   an unanswered user message — decide the fix (TDD)
-- [ ] 6.3 Prompt audit for Claude 5.5 (patterns written for 4.x models — e.g.
+  - Decided on 2026-12-03 (6.2b-C): atomic turn (user message and reply committed
+    together after success); the extraction inside the closing turn's commit;
+    `InterviewCompletedError` after the conclusion; completion restored from the
+    `business_contexts` row
+- [x] 6.3 (✅ blocks 6.3.0–6.3.8) Prompt audit for Claude 5.5 (patterns written for
+  4.x models — e.g.
   `/claude-api prompt-audit`); adopt structured outputs (step 4b) for interview turns
   and `BusinessContext` extraction; unknown keys in the extraction JSON are dropped
   silently (`BusinessContext(**data)` with Pydantic's default `extra="ignore"`) —
@@ -2316,9 +3078,87 @@ Branch: `refactor/walkthrough-interview`
   adopter: the rule then applies to 7.3 and 8.5b). An unsendable output type fails
   with the SDK's generic `ValueError` ("Schema must have a 'type'…"), naming neither
   field nor type — accepted in the step 4b code review (F78), revisit if it hits
-- [ ] 6.4 Docstrings + comments
-- [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
-  0012) + code review, fixes
+  - Decided on 2026-12-03 (walkthrough, "Decisions"): D1–D7 and F92 settle every
+    question above. Findings to fix in 6.2: F80, F81, F84, F90, F98; in 6.2b: F85,
+    F86; in 6.3: F79, F82, F83, F87, F88, F89, F91, F92, F93–F97, F99, F100,
+    F102–F104 (F101 to decide). Second paid smoke run after 6.3
+  - Decided on 2026-12-03 (part 2): F101 → smoke scenarios (e.g. `alex`, `fr`,
+    `noname`, `closing-no`) with automatic checks, played in the second paid run;
+    `UNIQUE` on `business_contexts.conversation_id` with the F92 schema bump (6.2b-C2)
+  - From 6.2b (2026-12-08): handle a failing commit (`rollback()`; memory already
+    updated only after the commit) with a test made possible by the `UNIQUE`
+    constraint; decide the split of `interview.py` (316 lines, 300 = review trigger)
+  - Plan validated on 2026-12-08: blocks 6.3.0 (audit and decisions) to 6.3.8 (paid
+    run), see Last session "Step 6.3 plan"
+  - 6.3.0 done on 2026-12-08: audit and decisions F93–F97, F102–F106, item key,
+    split S, failed-commit error E (walkthrough, section "6.3.0")
+  - 6.3.1 done on 2026-12-08 (`4042ec6`): D1 rule in `.claude/CLAUDE.md` and
+    ARCHITECTURE §3 / §9 / §12, F107 fixed. Routed to 6.3.4: the `BusinessContext`
+    text of ARCHITECTURE §3 (D2 inheritance) and a D6 (`extra="forbid"`) bullet in
+    §3 "LLM output types"
+  - 6.3.2 done on 2026-12-08 (`f21b4c4`, `4768a68`): `UNIQUE` on
+    `business_contexts.conversation_id`, `SCHEMA_VERSION` 2; `user_availability`
+    rename (F92); F108 fixed
+  - 6.3.3 done on 2026-12-08 (`d5d37a8`, `00367a1`): `hide_parameters=True` (F105);
+    a failed turn write rolled back, `InterviewCompletedError` when another instance
+    concluded first (E); F109 fixed
+  - 6.3.4 done on 2026-12-08 (`cfb73f1`): `MandatoryItem`, `InterviewTurn`,
+    `BusinessContextExtraction`, `BusinessContext` inheriting it, `extra="forbid"`;
+    F89 fixed by the type
+  - 6.3.5 done on 2026-12-08 (`742edf5`, `ab63128`, `46f3be5`, `a49efea`, `b0bff60`):
+    `llm/retry.py` helper, `InterviewNotStartedError`, turns and extraction on
+    structured outputs, ADR 0012 amended; F79, F82, F83, F87, F88, F91 fixed
+  - 6.3.6 done on 2026-12-09 (`ab703db`, `799609b`): both interview prompts
+    rewritten (`version: 2`) along the 6.3.0 decisions, H2 and H12; F110 fixed (the
+    kickoff read from the prompt is tested)
+  - 6.3.7 done on 2026-12-09 (`8f43524`, `fd32997`): emoji no longer banned in the
+    `message` description (F111); smoke scenarios `alex`, `fr`, `noname`,
+    `closing-no` with automatic checks, `resume()` exercised; F99, F100, F101 fixed
+  - 6.3.8 done on 2026-12-09 (`47e761c`, `a009bfc`, `98b01ca`, `5d10aec`): second
+    paid run, ≈ $2.77, every scenario passing in the end; F112–F115 fixed, interview
+    prompt v4
+- [x] 6.4 (✅ blocks 6.4.1–6.4.4, `c6a4730`, `f2278d1`, `4e86608`, `ee9c359`)
+  Docstrings + comments
+  - From 6.3.5: `interview.py` is at 319 lines (300 = review trigger, ≈ 360 expected
+    with the docstrings): check that it still holds one responsibility
+  - Done on 2026-12-09: `interview.py` 457 lines, one responsibility, kept whole
+    (Q3); F116–F118 fixed; F119, F120 routed to 6.5
+- [x] 6.5 (✅ blocks 6.5.1–6.5.4, `907ca71` to `3aec326`) Spec review (against the
+  2026-05-20 Feature Brief; LLM calls against ADR 0012) + code review, fixes
+  - From 6.3.6 (F110): `start()` falls back to `"Hello."` when the prompt has no
+    `kickoff_message`, prompt text in Python → make the key required
+  - From 6.4 (F119): a second `start()` on a used instance keeps the earlier
+    messages in memory → refuse it or start from an empty state (TDD)
+  - From 6.4 (F120): `resume()` sets the conversation and the completion before
+    converting the rows → set the state once every row is converted (TDD)
+  - Done on 2026-12-09: both reviews (F121–F137); F110, F119–F122, F124–F129, F131,
+    F134, F136 and F137's `Raises:` line fixed; the rest routed to 10.1, 10.2 and
+    Technical debt
+
+### Interlude — Project tracking files
+
+Branch: `docs/project-tracking`, created after the step 6 merge (decided 2026-12-08).
+Moves are verbatim and checked (no line lost); every status is verified against the
+session notes and the code, never assumed.
+
+- [ ] I.1 Design the two registers: exact columns, status vocabulary (open / fixed
+  `<sha>` / routed to a step / routed TD-nn / accepted), severity scale, native ids
+  qualified by their source (e.g. the team setup code review's B1, step 5's C3)
+- [ ] I.2 `PROJECT_STATE.md` keeps Milestone, Environment, the current step's Last
+  session, Next steps (remaining steps in full, one line per finished step with a
+  link) and pointers; past Last sessions and finished checklists move to
+  `docs/history/sessions.md`; the Decisions log moves to `docs/decisions/log.md`
+- [ ] I.3 `docs/findings.md`: every finding of the walkthroughs and reviews (id,
+  source, short summary, severity, target, status)
+- [ ] I.4 `docs/tech-debt.md`: the Technical debt entries as TD-nn rows (item,
+  severity, target, trigger, source finding, status); findings routed to debt get
+  their TD id
+- [ ] I.5 Write the rules in the `PROJECT_STATE.md` header and `.claude/CLAUDE.md`: at
+  a step's merge its Last session moves to the history and its Next steps entry
+  shrinks to one line; every `docs(state)` commit updates the registers' statuses; a
+  step or feature plan starts by pulling what is routed to it; extending the plan
+  beyond step 10 orders the features (which schedules the debt routed to them)
+- [ ] I.6 PR
 
 ### Step 7 — Walkthrough: Generator Agent org generation
 
@@ -2348,8 +3188,21 @@ Branch: `refactor/walkthrough-org-generation`
   agents / 18 N-2 / 88 skills vs 13 / 2 / 36 on Opus 4.7 — see step 3 smoke tests).
   From step 4b: the SDK drops a `description` placed next to a `$ref` (a described
   nested model, e.g. the agents of the org); use the `VisualCharacter` alias; same
-  output-model rules as 6.3
+  output-model rules as 6.3. From step 6 (decisions D1, D5, F92, F102): field
+  meanings in the output types, task text in the prompt (ARCHITECTURE §3 "LLM output
+  types"); correction strings (`org_generation.py:390, 401, 414`) move to a prompt
+  file; agents default to `work_hours = null` unless their role or a constraint the
+  user stated justifies a window, the business context's `user_availability` given as
+  context; the interview announces no team (6.3.0, F102), so nothing to match; retries
+  go through the `llm/` retry-with-feedback helper written in 6.3.5 (6.3.0, S). From
+  6.3.6: once agents default to no window, the availability row of `interview.md`
+  may say that the agents can work outside the user's hours. From 6.3.8: the
+  extraction records tasks in the user's words even beyond v0.1 ("Handle URSSAF
+  declarations", while the agents only prepare them): turn such tasks into what
+  v0.1 agents can do
 - [ ] 7.4 Docstrings + comments
+  - From 6.4: the module docstring of `test_generator_org_generation.py` names the
+    parts of an earlier plan ("T1: validation + T3: integration")
 - [ ] 7.5 Spec review (against the 2026-05-22 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
 
@@ -2398,7 +3251,10 @@ Branch: `refactor/walkthrough-team-setup`
   conversation. From step 4b: the extraction returns `dict[str, Any]` today, but a
   `dict` field becomes an object without properties (only `{}` fits) and a
   `JsonValue` / `Any` field raises `ValueError` before the request → explicit fields;
-  same output-model rules as 6.3
+  same output-model rules as 6.3; retry through the `llm/` helper of 6.3.5 (decide
+  whether to reuse `prompts/generator/output_correction.md` or add one under `agent/`);
+  the Python correction strings (`team_setup.py:707`, `reconfiguration.py:134`) move
+  to that prompt file (ARCHITECTURE §3 "LLM output types")
 - [ ] 8.5c Prompt audit for Claude 5.5 of `agent/intro.md` and
   `extract_agent_adjustments.md` (written for Sonnet 4.6 — e.g.
   `/claude-api prompt-audit`)
@@ -2410,6 +3266,8 @@ Branch: `refactor/walkthrough-team-setup`
   `--strict` run in Makefile + CI (step 4.7 covers `adjents/` and `tests/` only —
   Q2) and fix what it reports
 - [ ] 8.7 Docstrings + comments
+  - From 6.4: the `# D3:` comment of `generator/team_setup.py:696` holds a decision
+    id, which code never cites
 - [ ] 8.8 New code review on the result (LLM calls against ADR 0012), fixes
 
 ### Step 9 — Document frontend and tooling
@@ -2462,7 +3320,12 @@ Branch: `feat/llm-router` — full `/feature` workflow
     Anthropic's feature)
   - LLM observability: per-call trace (model, effort, usage, `stop_reason`, thinking
     summary) captured at the router; storage and retention; sensitivity rules; reuse
-    for evals and for an agent-reasoning UI
+    for evals and for an agent-reasoning UI. From step 6 (F101): turn the interview
+    smoke scenarios into an eval — N runs per scenario and per provider, pass rate
+    per check. From step 6 (F106): measure with that eval whether sending the thinking
+    blocks back between interview turns improves the interview, at its input-token cost.
+    From step 6.5: a scenario with an assumption the user leaves uncorrected (F122),
+    and a check that a domain the user keeps is not staffed (F123)
   - Prompt caching (measure `usage.cache_read_input_tokens` with the traces)
   - Input overhead of structured-output schemas (about 208 input tokens for a
     one-field model, one call in the step 4b probes): measure with the traces
@@ -2474,7 +3337,17 @@ Branch: `feat/llm-router` — full `/feature` workflow
   `minimum` / `maximum` accepted, every field required; Gemini: `pattern` not found
   in its docs — checked in step 4b, docs only). `anthropic_client.py` is at 290
   lines (300 = review trigger): decide its split with the SDK error mapping and the
-  protocol (step 4b code review, F77)
+  protocol (step 4b code review, F77). From step 6 (D1, D6): check that every client
+  — Ollama included — shows the schema descriptions to the model (field meanings
+  live there); if one does not, its client adds the schema to the prompt; a
+  provider that does not enforce `additionalProperties: false` meets
+  `extra="forbid"` and the caller's retry. From step 6 (F106): decide whether the
+  contract carries thinking blocks back (provider-specific, billed as input); if so,
+  every replayed assistant turn must equal the text the API returned, while the
+  interview rebuilds its JSON (D4): store the raw output or prove the rebuild identical.
+  From step 6.5 (F130): with a provider that does not enforce the schema, an unknown
+  key written by the model reaches `LLMOutputValidationError`'s message and the
+  WARNING log; put a placeholder there, keep the key in the retry feedback
 - [ ] 10.3 Local models: update Ollama; research recent models suited to 24 GB RAM;
   mini benchmark on Adjents tasks (JSON validity, instruction following, tokens/s);
   choose the embedding model for Chroma; remove unused local models
@@ -2499,7 +3372,8 @@ Branch: `feat/llm-router` — full `/feature` workflow
   restart, ADR 0004) — promote it to a cross-cutting principle (e.g. §3 Persistence
   layer) → **step 9**
 - `resume()` in `GeneratorInterview`: N sequential SELECTs (one per message) — acceptable
-  for v0.1 short conversations, replace with `WHERE id IN (...)` → **step 6.2**
+  for v0.1 short conversations, replace with `WHERE id IN (...)` → **step 6.2** (done:
+  one `IN` query reordered by `message_ids`, `1c086ca`)
 - Code review findings on team setup (B1, B2, A1–A5, N1–N3) → **step 8**
 - VISION §1.2 lists a per-agent *complexity threshold* produced by the Generator; it is
   missing from `AgentSpec` → designed in **step 5.1b** (ADR 0015: `reasoning_tier`, a
@@ -2560,9 +3434,12 @@ Branch: `feat/llm-router` — full `/feature` workflow
   nor §7 (memory lives in Chroma): SQLite source of truth with Chroma as an index, or a
   dead table → **Memory feature** (walkthrough F29)
 - Appending a message rewrites the whole `Conversation.message_ids` JSON array
-  (read-modify-write, `interview.py:176-197`), and `Message` has no
+  (read-modify-write, `GeneratorInterview._persist_messages()`), and `Message` has no
   `conversation_id`: with concurrent writers, messages would be lost →
-  **MessageDispatcher** design (walkthrough F30; same code as step 6.2)
+  **MessageDispatcher** design (walkthrough F30; same code as step 6.2). Also (step
+  6.5, F132, F133): after another instance concluded, an ordinary turn is accepted
+  and drops the closing exchange from `message_ids`; two `reply()` calls in flight
+  on one instance are not refused — a guard per conversation, with this design
 - No schema migration strategy (`create_all` never alters an existing table) →
   **step 5.1b**: decided in ADR 0014 (drop and recreate behind a schema version
   guard, plan block 4); its exit condition is tracked with the FastAPI app (below)
@@ -2628,6 +3505,10 @@ Branch: `feat/llm-router` — full `/feature` workflow
   2026-11-10 and 2026-11-30 (successes on 2026-11-12, 14 and 16). CI and CodeQL stay
   green; cause not investigated (seen 2026-12-01, step 5) → **dedicated `chore/` branch**,
   with the open Dependabot alerts
+- The CI workflow (`ci.yml`) runs on `push` and `pull_request` only: if GitHub never
+  creates the run for a `push` to `main`, nothing can start it short of a new commit.
+  On 2026-12-02 the run for the PR #12 merge started 10 minutes late, during an
+  Actions incident → add a `workflow_dispatch` trigger → **dedicated `chore/` branch**
 - Task queue behavior decided in ADR 0011 and not built in step 5: picking the next
   eligible task (close deadline first, threshold to set), switching (`SUSPENDED`),
   rank renumbering, sleeping until the next wake-up or `not_before`, telling a
@@ -2651,6 +3532,32 @@ Branch: `feat/llm-router` — full `/feature` workflow
   `file:` URI pointing at a file on disk gets no parent directory, and errors name
   it as given (pre-existing; step 5 code review) → **FastAPI app** feature, with the
   engine factory
+- The user's availability (`BusinessContext.user_availability` from step 6.3) is read
+  by no agent: agents could time blocking questions, approvals and deliverables on it
+  (and v0.2 meeting slots); decide how they learn it (global knowledge base, agent
+  context message, a user profile read by the loop) → **agent loop / Memory feature**
+  (step 6, F92). With it, its shape: one `WorkHours` window today, days and other
+  windows in `additional_context` (step 6.3.0, F97); a structured form (days and
+  windows) once a consumer computes on it
+- `GeneratorInterview` can be used before `start()` / `resume()`
+  (`InterviewNotStartedError` from step 6.3): an async factory
+  (`await GeneratorInterview.start(...)` returning a ready instance) would make that
+  impossible by design, at the cost of a larger API change → **FastAPI app** feature,
+  with the onboarding route (step 6, D7)
+- Onboarding route and interview: a failed turn stores nothing (step 6.2b), so the UI
+  must keep the user's text for a retry; `resume()` returns nothing, so the route needs
+  a way to learn whether the interview is finished and to get its `BusinessContext`;
+  the route knows the interface language: pass it to `start()` so the opening turn is
+  in the user's language (today it is English, step 6.3.0, F94); `reply()` sends an
+  empty or blank text as is, so the route's input validation refuses it (step 6.5,
+  F137) → **FastAPI app** feature, with the onboarding route (step 6, 6.2b-C)
+- Extraction transcript and real-world execution: a user message can forge `Agent:`
+  blocks in the transcript the extraction reads (plain `User:` / `Agent:` prefixes);
+  low risk while the user is its only author and nothing is executed. Before
+  real-world execution: speaker boundaries the user cannot forge, an autonomy
+  setting the user confirms (not the `autonomy_preference` free text), and the
+  extracted fields pasted into the org generation prompt → **v0.2 real-world
+  execution** (step 6.5, F135)
 
 ---
 
@@ -2776,3 +3683,60 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-02 | Schema version guard: same version → `create_all` (missing tables only); non-SQLite URL refused by `make_engine()` and `create_db_and_tables()`; read, decide, then write | One code path, a complete database unchanged; a clear error where the user meets it first (it was `ModuleNotFoundError`); the driver applies DDL and `PRAGMA` at once (checked), so the order replaces a transaction |
 | 2026-12-02 | The descriptions of `Literal` aliases in LLM output schemas are the one exception to "no prompt strings in Python source", stated in ARCHITECTURE §3 and `.claude/CLAUDE.md` | ADRs 0011 and 0015 put the description on the alias; a prompt file would tie a type to `PromptLoader` and file reads at import; the rule read first must not contradict the code |
 | 2026-12-02 | A database holding no Adjents table is refused with `ForeignDatabaseError` whatever its version; guard errors give the absolute path | A wrong `DATABASE_URL` must not be offered for deletion nor written to (checked); covers the realistic case in a few lines. Rejected for now: `PRAGMA application_id` (ADR 0014 exit condition) |
+| 2026-12-03 | Step 6 plan: 6.1 in four blocks; one decision session for 6.2, 6.2b and 6.3, then 6.2 → 6.2b → 6.3 with TDD, a second paid smoke run, 6.4 on the final code, 6.5 | The three sub-steps share decisions (what a Generator message stores); docstrings written on code that 6.3 rewrites would be redone |
+| 2026-12-03 | A test proves a commit with `rollback()` then a `populate_existing` read, never with a second session on the in-memory engine | The in-memory engine shares one connection (`StaticPool`): a second session sees uncommitted rows, and closing it after a query rolls the first one's back (checked) |
+| 2026-12-03 | (D4) A Generator message stores its text in `content` and the turn state in `metadata`; the replay rebuilds the JSON | `content` is "Message text" as in team setup; the completion signal is persisted; the model's input is unchanged. Rejected: raw JSON, text only (loses state, changes the model's input) |
+| 2026-12-03 | (D1) Text describing the shape and meaning of LLM-produced data lives in the types (output models, `Literal` aliases); task text lives in the `.md` prompts | A field's meaning sits next to its type, one source for domain and output; generalizes the step 5 alias exception. Rejected: descriptions only in prompts with the docstring dropped from the schema (first recommendation), descriptions parsed from prompts |
+| 2026-12-03 | (D3) `InterviewTurn` is the turns' output type and the return type of `start()` and `reply()`; item keys typed by a `MandatoryItem` alias; ready ⇒ nothing missing and a non-empty message checked by the model | Uniform contract before any consumer exists; keys enforced by the API; an inconsistent state cannot trigger the extraction |
+| 2026-12-03 | (D2) `BusinessContext` inherits from the extraction output model `BusinessContextExtraction` | One definition per field for domain and output (D1); no consumer or table changes. Rejected: two classes kept equal by a test, composition |
+| 2026-12-03 | (F92) `BusinessContext.work_hours` becomes `user_availability`: the user's hours only; agents' windows stay per agent (default `null`, decided in 7.3) | Copying the user's hours into every agent contradicts VISION's 24/7 agents and the target case (side business); a global agents' window has no run-time consumer |
+| 2026-12-03 | (D5) One retry with feedback on `LLMOutputValidationError` for turns and extraction; correction text in a prompt file | With constrained decoding only rules outside the schema fail, rarely and precisely; prompt text stays out of Python. Rejected: no retry, 3 attempts, `null` fallback for the availability |
+| 2026-12-03 | (D6) `extra="forbid"` on output models | The validator enforces what the schema sent declares (`additionalProperties: false`); no effect on Anthropic, a retry for a lax provider (step 10) |
+| 2026-12-03 | (D7) `InterviewError` root with `InterviewNotStartedError` and `ConversationNotFoundError`; the final `LLMOutputValidationError` propagates unchanged; constant messages | One type per kind of failure for the future API; LLM errors stay one uniform family, as ADR 0012 does for refusals. Rejected: built-in types, a `kind` attribute, the status quo |
+| 2026-12-03 | (6.2-A) A `message_ids` entry without a row raises `ConversationCorruptedError` at `resume()`; `ConversationNotFoundError` moves to 6.2 | The database contradicts its own index: skipping would build the `BusinessContext` from an incomplete transcript, silently; "repair nothing" (`db/convert`). Rejected: skip, skip with a log |
+| 2026-12-03 | (6.2-B) The interview writes its `Conversation` with `merge(conversation_to_table(...))` and keeps the returned row | JSON stays in `db/convert` with no new function; no repeated `SELECT` (the identity map is weak: only a held row avoids it — checked). Rejected: `merge()` without the row, one column copied, a column helper |
+| 2026-12-03 | (6.2b-C1) An interview turn is atomic: user message and reply committed together after a successful call | Same rule as `start()`; a retry sends the same text, which the status quo duplicates in one merged turn (checked). Rejected: commit before the call, a pending state with `retry()` |
+| 2026-12-03 | (6.2b-C2) The extraction is part of the closing turn's commit; `reply()` after the conclusion raises `InterviewCompletedError`; completion restored from the `business_contexts` row; `UNIQUE` on its `conversation_id` (6.3) | No stored "concluded without context" state; F85 and F86 fixed by construction; the database enforces one context per interview. Rejected: a public `finish()`, a retry at the next concluding reply |
+| 2026-12-03 | (F101) Interview smoke scenarios with automatic checks in 6.3, turned into an eval in step 10 | A step that fixes a prompt behavior checks it once; reliability across runs and providers needs the step 10 tooling. Rejected: scenarios only, eval only |
+| 2026-12-08 | Project tracking split into five files — `PROJECT_STATE.md` (current state), `docs/history/sessions.md`, `docs/findings.md`, `docs/tech-debt.md`, `docs/decisions/log.md` — in an interlude after the step 6 merge; findings keep their native ids | `PROJECT_STATE.md` reached 3,119 lines, 87 % history; no file gave a status per finding nor a severity or status per debt item. Rejected: restructuring now on the step 6 branch (mixes the PR and its reviews; conflicts with a parallel branch), renumbering the older reviews' ids (breaks existing references) |
+| 2026-12-08 | Step 6.3 plan: prompt audit and every prompt decision first (6.3.0), the D1 rule before the code, schema (`UNIQUE`, F92) before the output models, the failed commit before the structured-outputs rewrite, smoke scenarios then the paid run | Decisions that may change a field (F93, F97, F102) must precede the single `SCHEMA_VERSION` bump; descriptions written once; each rewrite lands on covered code. Rejected: prompts after the code, texts at the end |
+| 2026-12-08 | (F93) The founder's name is the name the user chose to be called by (full name, first name or nickname), asked early, required; the interview does not end without it | A required value the user chose is never invented, and D3c blocks the conclusion without it, as a game's name form does. Rejected: a nullable field (first recommendation, re-examined after the user's question), an extraction rule only |
+| 2026-12-08 | (F97) `user_availability` stays one `WorkHours` window; days and other windows go to `additional_context`; `None` = no regular window | Keeps validation and the agent copy valid until 7.3; no consumer computes on it yet. Rejected: free text (a raw `ValidationError` in org generation before 7.3), a structured list designed before its consumer |
+| 2026-12-08 | (F102) The interview announces no team and speaks of domains, never of agents | Org generation designs the team from the context alone; the recap then matches what it receives; the user reviews each agent right after (ADR 0006). Rejected: a `proposed_team` field, status quo |
+| 2026-12-08 | Interview prompt rules: item key `availability`; English opening, the user's language from their first message (F94); after a "no" to the last closing question, question 3 asked again (F96); v0.1 limits stated when the topic comes up (F95); a brief answer when asked, no figure, no unrequested advice (F103); plain text, no markdown, no emoji (F104) | Each follows the Brief or the role-play where they apply, removes a behavior run 1 showed, and states the reason to the model (docs "Prompting best practices") |
+| 2026-12-08 | (S) The retry-with-feedback of D5 lives in a provider-neutral helper in `llm/`, the correction text passed in; 7.3 and 8.5b reuse it | The one responsibility `interview.py` does not own; one implementation for three callers. Rejected: one module (over the trigger, the policy copied in 7.3), splitting the errors out (cosmetic) |
+| 2026-12-08 | (F105) `make_engine()` sets `hide_parameters=True` | SQL error messages quoted business data (probe); the rule of `hide_input_in_errors` for every caller. Rejected: deferring to the app's logging (the message itself circulates) |
+| 2026-12-08 | (E) A failed interview commit is rolled back; `InterviewCompletedError` when a context now exists for the conversation, else the database error re-raised | The one failure the interview can explain gets its business type; infrastructure errors stay unwrapped, like LLM transport errors. Rejected: re-raise only, wrap everything |
+| 2026-12-08 | (F106) Sending thinking blocks back between turns is measured in 10.1 and decided with the 10.2 contract | Unmeasured benefit, certain input cost, provider-specific contract change; D4's rebuilt JSON then becomes a constraint. Rejected: now in 6.3, never |
+| 2026-12-08 | (6.3.1) The D1 rule is stated in `.claude/CLAUDE.md` and in an "LLM output types" paragraph of ARCHITECTURE §3 (output types are the one exception to the `Attributes:` convention); their two tests in §12; references "ARCHITECTURE §3; ADR 0012" | §12 already lists the tests per kind of object; ADR 0012 exists and its 6.3.5 amendment adds the decision without another edit. Rejected: tests in §3 or in CLAUDE.md, §3 alone then an edit in 6.3.5, a reference to the Decisions log (moves in the interlude) |
+| 2026-12-08 | (F107) A field typed by a described `Literal` alias alone adds no description; under `list[...]` or `\| None` both descriptions are kept; the `tasks/models.py` and `agents/models.py` comments corrected in the same commit | Probe (`anthropic` 2.1.0): only the alias-alone case replaces the alias description; `list[MandatoryItem]` needs its own. Rejected: fixing the comments in 7.4 / 8.7, leaving them |
+| 2026-12-08 | (F108) A test checks that each valid test row of `test_db_tables.py` names exactly its table's columns | A table class drops an unknown keyword silently (checked): a stale key leaves a nullable column at `None` unnoticed, as the rename showed. Rejected: routing it to 6.4 or later |
+| 2026-12-08 | (6.3.3, Q1) A failed interview write raises `InterviewCompletedError` only when it carried a business context and one now exists for the conversation; any other failure is re-raised after the rollback | Only a closing turn can break "one context per conversation"; checking after every failure would report an unrelated error (a message id collision) as a completed interview. Rejected: a `SELECT` after every failure (decision E to the letter) |
+| 2026-12-08 | (F109) `start()` sets the conversation on the instance only after its commit | A failed first commit left an interview that looked started while nothing was stored. Same rule as the rest of the memory (6.2b) |
+| 2026-12-08 | (6.3.4) An output type's test flags as a developer note any description holding `Attributes:`, `Args:`, `Returns:`, `Raises:`, `ADR`, `.py` or a backtick, at any depth of the schema sent | Google-style sections and code references mark text written for developers; the LLM-facing texts use none of them, so the check needs no list of allowed words |
+| 2026-12-08 | (6.3.5, Q1) `complete_structured_with_retry()` takes the client and the same arguments as `complete_structured()` plus the correction text; two attempts fixed by the code; the retry's `user` turn is the correction then one `- location: message` line per failure | mypy checks every argument; the 10.2 protocol changes one annotation; D5's reason holds for every caller, and a default would be the silent value ADR 0012 avoids. Rejected: a call function per caller, an `attempts` argument |
+| 2026-12-08 | (6.3.5, Q2) A Generator turn is replayed as `model_dump_json()` of the turn rebuilt from `content` and `metadata` | The type serializes itself, fields in model order, accents unescaped (checked). Rejected: `json.dumps` (`\u00e9` sent back, more tokens), `json.dumps(ensure_ascii=False)` (a second definition of the form) |
+| 2026-12-08 | (6.3.5) A correction prompt starts with a `#` heading like the other prompts, rather than a markdownlint exception | MD041 keeps protecting every prompt; the heading costs little and marks the message as not the user's. Rejected: disabling MD041 for `prompts/` (first recommendation, re-examined after the user's question), accepting the warning |
+| 2026-12-09 | (6.3.6) Interview prompt: behavior sections in prose under `##` headings, the item table kept; the three closing questions a numbered list of their intents; the kickoff stays `"Hello."`, described as an automatic first message, no longer quoted | Steps whose order matters are numbered (docs "Prompting best practices"); run 1's markdown mirrored the bullets, not the headings; a kickoff stating what it is would be stored and shown as the user's text. Rejected: the closing questions in prose (recommended, the user chose the list), XML sections, a descriptive kickoff |
+| 2026-12-09 | (6.3.6) Extraction prompt: what the user stated or agreed to is recorded; the Generator's unconfirmed suggestions are not facts; shaping what the user said is allowed, adding to it is not | Ends the contradiction between "infer" and "Do not invent or infer"; a guess becomes part of the team. Rejected: keeping the blanket ban on inference (forbids grouping tasks into domains and deriving the language code) |
+| 2026-12-09 | (F110) `start()` reading `kickoff_message` is tested with a stub kickoff; the `"Hello."` default is removed in 6.5 | The default equals the real value, so the read was unproven (surviving mutation). Rejected: routing the test to 6.5, making the key required now (touches `interview.py` and every stub) |
+| 2026-12-09 | (6.3.7, F104 revised) Emoji are allowed in interview replies; markdown stays banned, with its exact reason; the smoke counts emoji without failing | Emoji are Unicode characters a plain-text window displays as they are; the stated reason ("displays the text exactly as written") held for markdown only. Rejected: an emoji check in the smoke (first recommendation, re-examined after the user's question), keeping the ban with a tone reason |
+| 2026-12-09 | (6.3.7) Interview smoke: scripted user, four scenarios (`alex`, `fr`, `noname`, `closing-no`) kept in `scripts/_interview_scenarios.py`, one per run; the interview resumed in a new session after turn 3; checks on the outcome, never on the order of the questions | Same input at every run, comparable with run 1; `resume()` exercised for free; a paid run can stop after the first surprise. Rejected: an LLM playing the user, an `all` option, a JSON scenario file |
+| 2026-12-09 | (6.3.8, F113) After asking a question twice without an answer, the Generator states the likely answer as an assumption the user can correct and treats the item as collected | A real user who skips a question would otherwise get it at every turn (five times in a run); run 1's correctable assumption was noted as good. Rejected: fixing the smoke scenarios only |
+| 2026-12-09 | (6.3.8, F115) The Generator never proposes a name for the user to accept: only a name the user writes counts | A proposed name taken from an unrelated "yes" would have built the team under a name the user never chose (F93). Rejected: accepting it and relying on the review |
+| 2026-12-09 | (6.3.8, F114, F104 revised) The interview smoke fails on bold and headings only; dash-led lines are reported as information | A dash-led list reads as written in plain text, and the English lists, numbered, passed. Rejected: banning lists in the prompt, a run failing on a correct reply |
+| 2026-12-09 | (6.4, Q1) The sentences step 6 made false outside the planned files are corrected in 6.4: `llm/errors.py` (F116), the prompt lists of `prompts/loader.py` and ARCHITECTURE §1 / §9 (F117), `Message.metadata` in `messaging/models.py` and ARCHITECTURE §3 (F118) | 6.4 makes the docs exact against step 6's code; three developer-facing texts. Rejected: routing them to the 6.5 review, or to the interlude |
+| 2026-12-09 | (6.4, Q2) The interview docstrings state the contract (one `start()`, on a new instance; `ValueError` on a malformed row); F119 and F120 are fixed in 6.5 | The docstring stays true after the fix; no known defect written into a docstring (as `render()` in 4.4). Rejected: describing the current behavior, a behavior change in a documentation step |
+| 2026-12-09 | (6.4, Q3) `generator/interview.py` stays one module at 457 lines; its errors move out first when the onboarding route makes it grow | One responsibility, the interview and its persistence; 300 is a review trigger and docstrings are never cut to fit. Rejected: the errors in their own module now (cosmetic, as 6.3.0 S), shorter docstrings |
+| 2026-12-09 | (6.4, Q4) The interview smoke scripts get their false sentences corrected, a finding number removed from a docstring and five functions documented; the reading lists keep their finding numbers | The reading lists are output printed for the reader of a paid run, to find the decision to check in the walkthrough; a docstring is code. Rejected: the false sentences only, deferring to 8.6 |
+| 2026-12-09 | (6.5) Step 6.5: spec review, then code review (prompts validated before each run, one run each, read-only), each finding verified by the main session, then fixes in TDD with mutants, one commit per fix | The 4.5–4.7 and step 5 method; a subagent's finding is a claim until checked (a recommendation, a scope and a count were corrected) |
+| 2026-12-09 | (6.5, F121, F126, F137) One documentation commit for the §9 row, the "Related ADRs" lines and the `Raises:` line of the SDK's transport errors | Three text-only fixes, one syntax tree proof. Rejected: loading the correction prompt only after a failure (F121) |
+| 2026-12-09 | (6.5, F122) The extraction prompt records an assumption the Generator stated and the user did not correct (version 3); a scenario is routed to 10.1 | F113 treats the item as collected; otherwise a nullable field could flip to `null`, the opposite of the assumption. Rejected: asking the user to confirm (a third ask), routing or accepting |
+| 2026-12-09 | (6.5) The interview errors move to `generator/interview_errors.py`, before the fixes | The decided fixes would have taken `interview.py` (465 lines) past 500; brings forward the move 6.4 Q3 routed to the FastAPI app. Rejected: splitting at the limit (a commit doing two things), shorter docstrings |
+| 2026-12-09 | (6.5, F119) `InterviewAlreadyStartedError` on a second `start()` or `resume()`; the guard tests `_conversation` | An instance holds one conversation; `_conversation` is set only after a commit, so `start()` can follow a failed first commit. Rejected: resetting the state in `start()`, refusing `start()` only |
+| 2026-12-09 | (6.5, F124, F131) Stored Generator turns are validated at `resume()` (Pydantic's `ValidationError`, a `ValueError`); the stored text wins over `metadata` | A malformed turn fails once, at load time, like a malformed row. Rejected: widening `ConversationCorruptedError`, a new error class, a full shape check |
+| 2026-12-09 | (6.5, F128) A cancellation during a turn's write is rolled back (`except BaseException`); a cancellation after a completed `COMMIT` is documented | Decision 6.2b-C1 lists cancellation among a turn's failures. Rejected: documenting only, routing to the onboarding route |
+| 2026-12-09 | (6.5) Routed: F122's scenario and F123 → 10.1; F130 → 10.2; F132, F133 → the F30 entry; F135 → a new entry (v0.2 real-world execution); F137's empty text → the onboarding route | Each needs a component that does not exist yet (the eval, the other clients, the MessageDispatcher, the route) or real-world execution |
+| 2026-12-09 | (6.5, F136) The smoke's `expect_missing` is typed `tuple[MandatoryItem, ...]` and `not_empty` tests each item | A misspelt key failed only after the paid calls; `[""]` passed. Rejected: routing to 8.6 |
+| 2026-12-09 | (6.5) The interview Brief and plan carry a two-line header note: an updated status and a pointer to the spec review's "Superseded items verified" table; the model for 7.5 and 8.x | The reader of a spec learns it is partly superseded without the historical text being rewritten. Rejected: annotating each item, no note (6.4 Q1) |
+| 2026-12-09 | (6.5) A resolved Technical debt entry is removed and its removal recorded here; the `interview.py` size entry is removed (errors moved) | Until the interlude's register gives each entry a status (TD-nn) |

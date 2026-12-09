@@ -143,7 +143,7 @@ _VALID_ROWS: dict[type[SQLModel], dict[str, Any]] = {
         "financial_goals": None,
         "existing_tools": "[]",
         "autonomy_preference": "Validation required for external comms",
-        "work_hours": None,
+        "user_availability": None,
         "additional_context": None,
         "created_at": _NOW,
     },
@@ -271,6 +271,25 @@ async def test_task_dependencies_are_keyed_by_the_pair(
         await async_session.commit()
 
 
+async def test_business_contexts_allow_one_row_per_conversation(
+    async_session: AsyncSession,
+) -> None:
+    """One interview gives one context: SQLite refuses a second row for the same
+    conversation, whatever the writer; another conversation is accepted."""
+    row = _VALID_ROWS[BusinessContextTable]
+    async_session.add(BusinessContextTable(**row))
+    async_session.add(
+        BusinessContextTable(**{**row, "id": "bc-002", "conversation_id": "conv-002"})
+    )
+    await async_session.commit()
+    async_session.add(BusinessContextTable(**{**row, "id": "bc-003"}))
+    with pytest.raises(
+        IntegrityError,
+        match="UNIQUE constraint failed: business_contexts.conversation_id",
+    ):
+        await async_session.commit()
+
+
 # --- Schema drift (ADR 0002) ---
 
 
@@ -295,6 +314,16 @@ def test_table_columns_mirror_domain_fields(
 
 
 # --- Constraints ---
+
+
+@pytest.mark.parametrize(
+    "table", list(_VALID_ROWS), ids=[table.__name__ for table in _VALID_ROWS]
+)
+def test_valid_row_names_every_column(table: type[SQLModel]) -> None:
+    """A table class drops an unknown keyword silently (checked): a misspelt or
+    renamed key would leave a nullable column at None, unnoticed by the tests below."""
+    columns = {c.name for c in table.__table__.columns}  # type: ignore[attr-defined]
+    assert set(_VALID_ROWS[table]) == columns
 
 
 @pytest.mark.parametrize(
@@ -327,8 +356,8 @@ async def test_omitted_required_column_fails_at_commit(
 # The schema version and the sha256 of the table definitions it numbers. A table
 # change fails the test below until SCHEMA_VERSION is bumped and this pair updated.
 _PINNED_SCHEMA = (
-    1,
-    "f9f738ddf4f3ea1bc80ccc7e54976df4165d234eb3eef7d1d19f55256551fdd4",
+    2,
+    "25d269aeba95be0a793f83ff6f2096400a716a114a30fbe464a211693cfee543",
 )
 
 

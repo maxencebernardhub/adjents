@@ -33,7 +33,7 @@ adjents/
 │   │   └── prompts/             # All prompts as .md files, loaded at runtime
 │   │       ├── agent/           # intro, extract_agent_adjustments, think_and_act, memory_summary
 │   │       ├── coo/             # daily_planning
-│   │       └── generator/       # interview, org_generation, extract_business_context
+│   │       └── generator/       # interview, extract_business_context, output_correction, org_generation
 │   ├── scripts/                 # Manual smoke tests (require API keys, not run by CI)
 │   ├── tests/
 │   ├── pyproject.toml
@@ -152,11 +152,33 @@ types; each module's docstrings are the reference.
   description (`TaskPriority`, `TaskComplexity`, `ReasoningTier`): in the JSON Schema
   a `Literal` stays an inline `enum` with its description, which the Anthropic SDK
   keeps for structured outputs, while a `StrEnum` becomes a `$ref` whose description
-  it drops (checked). A field using such an alias adds no description of its own: it
-  would replace the alias's. These descriptions are schema metadata the LLM reads,
-  the one exception to "no prompt strings in Python source" (ADR 0011, ADR 0015).
-  `VisualCharacter` stays a `str` whose JSON Schema lists `VISUAL_CHARACTERS` as an
-  `enum` (see `AgentSpec`).
+  it drops (checked). That description is written for the LLM (see "LLM output
+  types" below). `VisualCharacter` stays a `str` whose JSON Schema lists
+  `VISUAL_CHARACTERS` as an `enum` (see `AgentSpec`).
+
+**LLM output types.** An output type is a Pydantic model passed as `output_type` to
+`complete_structured()` (ADR 0012); the `Literal` aliases of values an LLM produces
+follow the same rules. Its JSON Schema reaches the model: the class name, the field
+names, the whole class docstring and every field description (checked). Hence one
+boundary for the text an LLM reads: the shape and meaning of the data it produces
+live in these types; the task (instructions, examples, the correction sent with a
+retry) lives in the `.md` prompts (§9). This is the one exception to "no prompt
+strings in Python source".
+
+- The class docstring is written for the LLM: one or two sentences on what the object
+  represents, with no `Attributes:` section. Output types are the one exception to
+  the `Attributes:` docstring convention. Notes for developers go in the module
+  docstring or in comments, which never reach the schema.
+- Every field has a `Field(description=...)` giving its meaning, what `None` means
+  for a nullable field, and its format when one is expected. Exception: a field typed
+  by a described alias alone adds none, since it would replace the alias's
+  description; under `list[...]` or `| None` both are kept (checked).
+- A correction text sent with a retry is prompt text and lives in a `.md` file; the
+  data the code appends to it (the list of validation failures) is not.
+- `extra="forbid"`: a key the schema does not declare is a validation error, as the
+  schema sent states (`additionalProperties: false`); a model inheriting from an
+  output type inherits it (`BusinessContext`).
+- Tests: §12.
 
 ### Agents are data, not code
 
@@ -328,14 +350,16 @@ class Message(BaseModel):
     from_agent: str                  # agent_id, "user", or "generator"
     to_agent: str                    # agent_id, "user", or "generator"
     content: str
-    metadata: dict[str, JsonValue]   # routing context, tracing; no NaN or infinity
+    metadata: dict[str, JsonValue]   # routing, tracing, sender state; no NaN or infinity
     parent_message_id: str | None    # for threading
     created_at: AwareDatetime
 ```
 
 `"user"` and `"generator"` are sentinels: neither the user nor the Generator Agent has
 an `AgentSpec`. `metadata` holds JSON values only (no datetime, tuple or set), since
-it is stored as JSON text and sent as JSON.
+it is stored as JSON text and sent as JSON. The interview keeps a Generator turn's
+state there (`ready_to_generate`, `missing_mandatory_info`), next to its text in
+`content`.
 
 ### `Memory`
 
@@ -355,13 +379,16 @@ class Memory(BaseModel):
 
 What the Generator Agent learned about the user's business: the bridge between the
 two halves of the Generator Agent. `GeneratorInterview` builds it once the interview
-is complete, from the JSON returned by the `generator/extract_business_context`
-prompt, and persists it; `GeneratorOrgGeneration` reads it to generate the org.
+is complete, from the output of the extraction call (the
+`generator/extract_business_context` prompt), and persists it; `GeneratorOrgGeneration`
+reads it to generate the org.
+
+Its 15 extracted fields are those of `BusinessContextExtraction`, the output type of
+the extraction call ("LLM output types" above), where their meanings are written;
+`BusinessContext` inherits them and adds the 3 fields the interview sets.
 
 ```python
-class BusinessContext(BaseModel):
-    id: str
-    conversation_id: str                     # the interview Conversation
+class BusinessContextExtraction(BaseModel):  # extra="forbid"; fields described
     business_name: str | None
     founder_name: str
     language: str                            # ISO 639-1, e.g. "fr"
@@ -375,14 +402,20 @@ class BusinessContext(BaseModel):
     financial_goals: str | None
     existing_tools: list[str]
     autonomy_preference: str                 # what requires human validation
-    work_hours: WorkHours | None             # same type as AgentSpec.work_hours
+    user_availability: WorkHours | None      # same type as AgentSpec.work_hours
     additional_context: str | None
+
+class BusinessContext(BusinessContextExtraction):
+    id: str
+    conversation_id: str                     # the interview Conversation; one
+                                             # context per conversation (UNIQUE
+                                             # in the table)
     created_at: AwareDatetime
 ```
 
-The org generation prompt makes the business context `work_hours` the default of
-every agent, hence the shared `WorkHours` type: a value the interview accepts is valid
-for an agent too.
+`user_availability` holds the user's hours, not the agents'. The org generation prompt
+still makes it the default `work_hours` of every agent, hence the shared `WorkHours`
+type: a value the interview accepts is valid for an agent too.
 
 ### `ValidationSession`
 
@@ -625,7 +658,8 @@ time: the module provides factories, and the caller passes their results on.
 def make_engine(url: str | None = None) -> AsyncEngine: ...
     # url, else DATABASE_URL, else <repository root>/data/adjents.db (absolute,
     # independent of the working directory); "sqlite://" → "sqlite+aiosqlite://";
-    # any other database → ValueError (v0.1 runs on SQLite only, ADR 0003)
+    # any other database → ValueError (v0.1 runs on SQLite only, ADR 0003);
+    # hide_parameters=True: error messages never quote the rows' values
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]: ...
     # expire_on_commit=False: objects stay readable after a commit
@@ -1082,7 +1116,8 @@ and user-configurable routing rules via natural language configuration.
 ## 9. Prompt management
 
 All prompts live in `backend/adjents/prompts/`. Loaded at runtime by a `PromptLoader`
-utility — never hard-coded in Python source files.
+utility — never hard-coded in Python source files. The meaning of the data an LLM
+produces is not prompt text: it lives in the output types (§3, "LLM output types").
 
 **Why external prompt files**: prompts need to be iterated on independently of code.
 A product improvement (better interview questions, better think-and-act reasoning) should
@@ -1160,6 +1195,8 @@ absolute path) is rejected.
 | Event | Prompt |
 | --- | --- |
 | Onboarding interview starts | `generator/interview` |
+| The interview concludes: extract the business context | `generator/extract_business_context` |
+| Every interview turn and the extraction (the text is sent only with a retry) | `generator/output_correction` |
 | Generator produces the org | `generator/org_generation` |
 | Post-generation team setup: agent introduction | `agent/intro` |
 | Post-generation team setup: extract adjustments | `agent/extract_agent_adjustments` |
@@ -1303,6 +1340,10 @@ one WebSocket sync cycle without it being backed by a server record.
 - **pytest** + **pytest-asyncio** for all async tests
 - **Pydantic models**: each model gets a test for valid construction and at least one
   invalid case (type error, missing field)
+- **LLM output types** (§3): besides the model tests above, one test that every field
+  has a description or is typed by a described alias alone, and one that the schema
+  the client sends holds no developer note (e.g. no `Attributes:` section in the class
+  description)
 - **FastAPI endpoints**: each endpoint gets a happy-path test and at least one
   error-path test (4xx response)
 - **WebSocket handlers**: tested with `pytest-asyncio` WebSocket test client
