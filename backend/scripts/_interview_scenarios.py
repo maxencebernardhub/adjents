@@ -94,13 +94,15 @@ _ALEX_TURNS = (
         "I'd like to target startups mainly, but I'm open to SMEs and agencies. "
         "I'm scared of everything non-design: admin, accounting, invoicing, "
         "prospecting, and LinkedIn communication. "
-        "I live in Paris and would like to work with french companies only."
+        "I live in Paris and would like to work with french companies only. "
+        "I'll keep the design work and the client meetings myself."
     ),
     Turn(
         "A friend advised auto-entrepreneur status. "
         "I have about 200 LinkedIn contacts. "
         "I want to start now, working evenings 18:00-23:00 (weekdays only) "
-        "while keeping my day job."
+        "while keeping my day job. "
+        "That's also when I can answer questions and review work."
     ),
     Turn(
         "For external communications (prospects, clients) I want to validate first. "
@@ -176,8 +178,9 @@ FR = Scenario(
             "avec les chefs. Mon comptable s'occupe déjà de ma déclaration annuelle."
         ),
         Turn(
-            "Je suis disponible du lundi au jeudi, de 9h à 17h. Le vendredi, je suis "
-            "en shooting toute la journée et je ne réponds à rien."
+            "Je peux répondre aux questions et relire le travail du lundi au jeudi, "
+            "de 9h à 17h. Le vendredi, je suis en shooting toute la journée et je ne "
+            "réponds à rien."
         ),
         Turn(
             "Tout ce qui part chez un client ou un prospect, je veux le valider "
