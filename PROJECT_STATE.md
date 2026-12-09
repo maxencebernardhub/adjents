@@ -2559,8 +2559,38 @@ Details in the walkthrough, section "6.3.6 — The interview prompts for Claude 
 - Correction to the presentation: the announced prompt sizes (≈ 85 and 31 lines) were
   wrong.
 
-**Stopped at:** 6.3.6 done. Next: block 6.3.7 (interview smoke scenarios `alex`,
-`fr`, `noname`, `closing-no` with automatic checks; F99–F101).
+### Block 6.3.7 — interview smoke scenarios (`8f43524`, `fd32997`, 2026-12-09)
+
+Details in the walkthrough, section "6.3.7 — Interview smoke scenarios".
+
+- Probe: the in-memory engine uses a `StaticPool`, so a new session sees the first
+  one's commits; the smoke resumes the interview with no LLM call.
+- Decided (each recommendation approved, Q2b after a revision): Q1 A (scripted user);
+  Q2 (four scenarios with automatic checks and a reading list); Q2b C (emoji allowed:
+  `"or emoji"` dropped from the `message` description, the smoke counts them as
+  information — the first recommendation, an emoji check, re-examined after the user's
+  question: emoji display as they are in plain text, the stated reason held for markdown
+  only); Q3 A (`resume()` after turn 3 in every scenario); Q4 B (data in
+  `scripts/_interview_scenarios.py`; a single consumer is fine, the split serves
+  readability); Q5 A (one scenario per run, `alex` by default). The scripted messages
+  approved word for word, one scenario at a time.
+- `8f43524` (F111, 🟢): the `message` description keeps the markdown ban with an exact
+  reason and drops the emoji ban. No red, no mutation (LLM text only).
+- `fd32997`: `--scenario {alex,fr,noname,closing-no}`; checks on the concluding turn,
+  items still missing after a given turn, markdown in replies (F104), the resumed
+  conversation and the extracted facts; every field printed (F99); emoji counted; exit
+  1 on a failed check; unknown expectation fields refused before any paid call (an
+  addition stated at the presentation); F100 fixed. `alex` keeps run 1's turns.
+- Offline driver (session scratchpad, mocked client, real interview, database and
+  prompts): 13 cases, each check type passing once and failing once. Not proven offline:
+  the real model's wording against the checks, whether each scenario concludes within
+  its turns, real conditions — the subject of 6.3.8.
+- Sizes: `smoke_generator_interview.py` 216 → 328, `_interview_scenarios.py` new 332.
+  Tests 905 (unchanged). Fixed: F99, F100, F101 (scenarios; the eval stays in 10.1),
+  F111. Next finding: F112.
+
+**Stopped at:** 6.3.7 done. Next: block 6.3.8 (second paid run: cost re-estimated,
+approval first; `alex` first, the other scenarios decided on its result).
 
 ---
 
@@ -2989,6 +3019,9 @@ Branch: `refactor/walkthrough-interview`
   - 6.3.6 done on 2026-12-09 (`ab703db`, `799609b`): both interview prompts
     rewritten (`version: 2`) along the 6.3.0 decisions, H2 and H12; F110 fixed (the
     kickoff read from the prompt is tested)
+  - 6.3.7 done on 2026-12-09 (`8f43524`, `fd32997`): emoji no longer banned in the
+    `message` description (F111); smoke scenarios `alex`, `fr`, `noname`,
+    `closing-no` with automatic checks, `resume()` exercised; F99, F100, F101 fixed
 - [ ] 6.4 Docstrings + comments
   - From 6.3.5: `interview.py` is at 319 lines (300 = review trigger, ≈ 360 expected
     with the docstrings): check that it still holds one responsibility
@@ -3559,3 +3592,5 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-09 | (6.3.6) Interview prompt: behavior sections in prose under `##` headings, the item table kept; the three closing questions a numbered list of their intents; the kickoff stays `"Hello."`, described as an automatic first message, no longer quoted | Steps whose order matters are numbered (docs "Prompting best practices"); run 1's markdown mirrored the bullets, not the headings; a kickoff stating what it is would be stored and shown as the user's text. Rejected: the closing questions in prose (recommended, the user chose the list), XML sections, a descriptive kickoff |
 | 2026-12-09 | (6.3.6) Extraction prompt: what the user stated or agreed to is recorded; the Generator's unconfirmed suggestions are not facts; shaping what the user said is allowed, adding to it is not | Ends the contradiction between "infer" and "Do not invent or infer"; a guess becomes part of the team. Rejected: keeping the blanket ban on inference (forbids grouping tasks into domains and deriving the language code) |
 | 2026-12-09 | (F110) `start()` reading `kickoff_message` is tested with a stub kickoff; the `"Hello."` default is removed in 6.5 | The default equals the real value, so the read was unproven (surviving mutation). Rejected: routing the test to 6.5, making the key required now (touches `interview.py` and every stub) |
+| 2026-12-09 | (6.3.7, F104 revised) Emoji are allowed in interview replies; markdown stays banned, with its exact reason; the smoke counts emoji without failing | Emoji are Unicode characters a plain-text window displays as they are; the stated reason ("displays the text exactly as written") held for markdown only. Rejected: an emoji check in the smoke (first recommendation, re-examined after the user's question), keeping the ban with a tone reason |
+| 2026-12-09 | (6.3.7) Interview smoke: scripted user, four scenarios (`alex`, `fr`, `noname`, `closing-no`) kept in `scripts/_interview_scenarios.py`, one per run; the interview resumed in a new session after turn 3; checks on the outcome, never on the order of the questions | Same input at every run, comparable with run 1; `resume()` exercised for free; a paid run can stop after the first surprise. Rejected: an LLM playing the user, an `all` option, a JSON scenario file |
