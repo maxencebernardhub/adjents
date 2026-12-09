@@ -859,6 +859,33 @@ async def test_resume_loads_the_messages_in_one_query(
     assert len(message_reads) == 1
 
 
+async def test_resume_of_an_open_interview_while_another_is_complete(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    """Completion is per conversation: another interview's context does not count."""
+    asked = _turn("What is your business?")
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _AGENT_TURN,
+        _DONE_TURN,
+        _EXTRACTION,
+        asked,
+    ]
+    await GeneratorInterview(mock_client, loader, async_session).start()
+    (open_row,) = await _committed(async_session, ConversationTable)
+    done = GeneratorInterview(mock_client, loader, async_session)
+    await done.start()
+    await done.reply("Ready.")
+    # A resume happens in a new session: drop every object the instances hold.
+    async_session.expunge_all()
+    resumed = GeneratorInterview(mock_client, loader, async_session)
+    await resumed.resume(open_row.id)
+
+    assert await resumed.reply("Hi, I am Alex.") == asked
+
+
 async def test_resume_unknown_conversation_raises(
     interview: GeneratorInterview,
 ) -> None:
