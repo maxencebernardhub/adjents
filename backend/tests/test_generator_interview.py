@@ -1125,6 +1125,34 @@ async def test_reply_after_resuming_a_completed_interview_raises(
     assert len(await _committed(async_session, BusinessContextTable)) == 1
 
 
+async def test_resume_reads_the_completion_from_the_business_context(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    """The context row, not the last turn's flag, makes an interview complete: once
+    the row is gone, a concluded conversation accepts a reply again."""
+    asked = _turn("Anything else?")
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _EXTRACTION,
+        asked,
+    ]
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+    await iv.reply("Ready.")
+    (context,) = await _committed(async_session, BusinessContextTable)
+    await async_session.delete(context)
+    await async_session.commit()
+    # A resume happens in a new session: drop every object the first instance holds.
+    async_session.expunge_all()
+    resumed = GeneratorInterview(mock_client, loader, async_session)
+    await resumed.resume(context.conversation_id)
+
+    assert await resumed.reply("One more thing.") == asked
+
+
 async def test_a_second_start_raises_without_an_llm_call(
     interview: GeneratorInterview,
     mock_client: MagicMock,
