@@ -1,4 +1,35 @@
-"""Generator Agent interview orchestration."""
+"""The Generator Agent's onboarding interview, stored turn by turn.
+
+`GeneratorInterview` holds one conversation between the user and the Generator
+Agent. Each turn is one structured LLM call returning an `InterviewTurn`: the
+Generator's reply, the mandatory items still missing, and whether the user has
+agreed to build their team. When they agree, a second call extracts what the user
+said (`BusinessContextExtraction`), stored as the conversation's `BusinessContext`.
+Both calls go through `complete_structured_with_retry()` (`llm/retry.py`), which
+retries once, with the `generator/output_correction` prompt, a reply that fails
+validation.
+
+Each turn is written in one transaction once its LLM calls have succeeded: the
+user message, the reply and, on the closing turn, the business context. A failed
+turn stores nothing, so the caller can send the same text again, and the
+instance's memory follows what is stored. `resume()` reloads a stored
+conversation, its completion included, without an LLM call.
+
+Place in the flow: onboarding → interview → `BusinessContext` → org generation
+(`generator/org_generation.py`), which designs the team from it. The caller (today
+`scripts/smoke_generator_interview.py`, later the onboarding API route) passes a
+client from `LLMRouter.get_generator_client()`, a `PromptLoader` and an
+`AsyncSession`. Prompts: `generator/interview` (system prompt of the turns; its
+`kickoff_message` frontmatter key opens the conversation),
+`generator/extract_business_context` (system prompt of the extraction) and
+`generator/output_correction`. Persistence goes through `db/convert`.
+
+Entry points: `GeneratorInterview` (`start()`, `reply()`, `resume()`) and
+`InterviewError` with its subclasses.
+
+Related ADRs: 0002 (domain models vs tables), 0012 (LLM call contract, amended for
+structured outputs and the retry of invalid output).
+"""
 
 from __future__ import annotations
 
@@ -28,6 +59,7 @@ from adjents.llm.types import Effort
 from adjents.messaging.models import Conversation, Message
 from adjents.prompts.loader import PromptLoader
 
+# The Generator Agent's sentinel in messages: it has no `AgentSpec`.
 _GENERATOR_ID = "generator"
 # Interim: moves into the router's per-role table in step 10 (ADR 0012).
 _TURN_EFFORT: Effort = "medium"
@@ -100,6 +132,32 @@ class InterviewCompletedError(InterviewError):
 
 
 class GeneratorInterview:
+    """One onboarding interview: a conversation held in memory and stored in SQLite.
+
+    Lifecycle: `start()` opens a new conversation, or `resume()` reloads a stored
+    one; then `reply()` sends each user message until a turn concludes
+    (`ready_to_generate`). From then on the interview is complete and `reply()`
+    raises `InterviewCompletedError`. An instance holds one conversation: `start()`
+    is called once, on a new instance.
+
+    Storage: a `Conversation` row lists the message ids in order. The kickoff, the
+    first `user` turn, is stored as a user message. A Generator message holds the
+    reply text in `content` and the turn's state (`ready_to_generate`,
+    `missing_mandatory_info`) in `metadata`; later requests replay it as an
+    `InterviewTurn` JSON object rebuilt from both. A completed interview has its
+    `business_contexts` row, one per conversation.
+
+    The interview commits the session it is given after each turn and rolls it back
+    when a write fails: changes the caller left pending in that session are
+    committed or discarded with the turn. A missing or malformed `generator/`
+    prompt raises the error of `PromptLoader.get()` at the first call reading it.
+
+    Args:
+        client: LLM client of the turns and the extraction.
+        prompt_loader: Loader of the `generator/` prompts.
+        session: Session of every read and write.
+    """
+
     def __init__(
         self,
         client: AnthropicClient,
@@ -117,6 +175,22 @@ class GeneratorInterview:
         self._conversation_row: ConversationTable | None = None
 
     async def start(self) -> InterviewTurn:
+        """Open a new conversation and return the Generator's opening turn.
+
+        The prompt's `kickoff_message` is sent as the first `user` turn, so that the
+        Generator speaks first. The conversation, the kickoff and the reply are
+        committed together once the call has succeeded; the interview is started
+        only then.
+
+        Returns:
+            The opening turn.
+
+        Raises:
+            LLMResponseError: The response is refused, truncated or otherwise
+                unusable.
+            LLMOutputValidationError: The reply fails validation twice.
+            SQLAlchemyError: The write fails; the session is rolled back.
+        """
         prompt = self._loader.get("generator/interview")
         kickoff = str(prompt.frontmatter.get("kickoff_message", "Hello."))
         turn = await self._next_turn(
@@ -136,6 +210,34 @@ class GeneratorInterview:
         return turn
 
     async def reply(self, user_message: str) -> InterviewTurn:
+        """Send the user's message and return the Generator's next turn.
+
+        The request replays the whole conversation, then `user_message`. The user
+        message and the reply are committed together once the calls have
+        succeeded. When the turn concludes (`ready_to_generate`), the business
+        context is extracted from the transcript before the commit and written in
+        the same transaction; the interview is then complete.
+
+        Args:
+            user_message: The user's text, sent and stored as written.
+
+        Returns:
+            The Generator's turn; when `ready_to_generate` is true, the business
+            context is stored.
+
+        Raises:
+            InterviewNotStartedError: Neither `start()` nor `resume()` has
+                succeeded.
+            InterviewCompletedError: The interview is complete, or another
+                instance of this conversation concluded first; nothing is stored.
+            LLMResponseError: A response (turn or extraction) is refused,
+                truncated or otherwise unusable.
+            LLMOutputValidationError: A reply (turn or extraction) fails validation
+                twice.
+            ValidationError: A stored Generator message no longer forms a valid
+                turn.
+            SQLAlchemyError: Any other write failure; the session is rolled back.
+        """
         if self._conversation is None:
             raise InterviewNotStartedError()
         if self._completed:
@@ -166,6 +268,21 @@ class GeneratorInterview:
         return turn
 
     async def resume(self, conversation_id: str) -> None:
+        """Load a stored conversation into this instance, without an LLM call.
+
+        The messages are read in one query and put back in the conversation's
+        order. A conversation whose business context exists is complete: `reply()`
+        then raises `InterviewCompletedError`.
+
+        Args:
+            conversation_id: Id of the interview's `Conversation`.
+
+        Raises:
+            ConversationNotFoundError: No conversation has this id.
+            ConversationCorruptedError: The conversation lists messages missing
+                from the database.
+            ValueError: A stored row is malformed (`db/convert`).
+        """
         result = await self._session.exec(
             select(ConversationTable).where(ConversationTable.id == conversation_id)
         )
@@ -196,6 +313,7 @@ class GeneratorInterview:
     async def _next_turn(
         self, system: str, messages: list[dict[str, str]]
     ) -> InterviewTurn:
+        """One turn call: `messages` sent with `system`, retried once if invalid."""
         return await complete_structured_with_retry(
             self._client,
             messages,
@@ -206,13 +324,14 @@ class GeneratorInterview:
         )
 
     def _build_llm_messages(self) -> list[dict[str, str]]:
+        """The stored conversation as LLM turns, in order."""
         result: list[dict[str, str]] = []
         for msg in self._messages:
             if msg.from_agent == "user":
                 result.append({"role": "user", "content": msg.content})
             elif msg.from_agent == _GENERATOR_ID:
                 # Replayed as the JSON object the model produced, rebuilt from the
-                # text and the stored state, so its input keeps the same shape.
+                # text and the stored state, so the model sees its own format.
                 turn = InterviewTurn.model_validate(
                     {"message": msg.content, **msg.metadata}
                 )
@@ -220,8 +339,7 @@ class GeneratorInterview:
         return result
 
     def _turn_message(self, turn: InterviewTurn) -> Message:
-        """A Generator message: the text in `content`, the turn's state in
-        `metadata`."""
+        """The Generator message of `turn`: its text and, in `metadata`, its state."""
         return self._make_message(
             _GENERATOR_ID,
             "user",
@@ -236,6 +354,7 @@ class GeneratorInterview:
         content: str,
         metadata: dict[str, JsonValue] | None = None,
     ) -> Message:
+        """A new message with a fresh id, the current time and no parent message."""
         return Message(
             id=str(uuid.uuid4()),
             from_agent=from_agent,
@@ -252,6 +371,18 @@ class GeneratorInterview:
         messages: list[Message],
         business_context: BusinessContext | None = None,
     ) -> None:
+        """Commit `messages`, and the business context if any, with the conversation.
+
+        `base` is the conversation before this write; the stored conversation lists
+        `messages` after its ids. After the commit the instance holds the new
+        state. After a failure the session is rolled back and the memory is
+        unchanged, except that an `InterviewCompletedError` marks the interview
+        complete.
+
+        Raises:
+            InterviewCompletedError: The write carried a business context and one
+                now exists for the conversation.
+        """
         conversation = Conversation(
             id=base.id,
             participant_agents=base.participant_agents,
@@ -284,6 +415,7 @@ class GeneratorInterview:
         self._messages.extend(messages)
 
     async def _context_exists(self, conversation_id: str) -> bool:
+        """Whether a business context is stored for the conversation."""
         result = await self._session.exec(
             select(BusinessContextTable.id).where(
                 BusinessContextTable.conversation_id == conversation_id
@@ -294,6 +426,11 @@ class GeneratorInterview:
     async def _build_business_context(
         self, conversation_id: str, messages: list[Message]
     ) -> BusinessContext:
+        """Extract the business context from `messages`, the whole conversation.
+
+        The extracted fields come from the LLM; the id, the conversation id and the
+        creation time are set here.
+        """
         extraction = await complete_structured_with_retry(
             self._client,
             [{"role": "user", "content": self._build_transcript(messages)}],
@@ -310,6 +447,7 @@ class GeneratorInterview:
         )
 
     def _build_transcript(self, messages: list[Message]) -> str:
+        """The conversation as `User:` and `Agent:` blocks, a blank line apart."""
         parts: list[str] = []
         for msg in messages:
             if msg.from_agent == "user":
