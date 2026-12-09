@@ -12,10 +12,11 @@ Place in the flow: the caller builds one `PromptLoader` on the prompts directory
 (today the smoke scripts) and injects it into the orchestrators. They call
 `get(key).content` to obtain a system prompt — keys `generator/interview`,
 `generator/extract_business_context`, `generator/org_generation`, `agent/intro`,
-`agent/extract_agent_adjustments` — and the interview also reads the
-`kickoff_message` frontmatter key. Nothing reads `model_hint`: the model is chosen
-by `LLMRouter`. `load_all()` is called by no production code. Prompts are fixed
-texts: there is no templating (agent context reaches the LLM in a message).
+`agent/extract_agent_adjustments` — or, with `generator/output_correction`, the
+text the interview sends with a retry of invalid output. The interview also reads
+the `kickoff_message` frontmatter key. Nothing reads `model_hint`: the model is
+chosen by `LLMRouter`. `load_all()` is called by no production code. Prompts are
+fixed texts: there is no templating (agent context reaches the LLM in a message).
 
 Entry points: `PromptLoader`, `LoadedPrompt`.
 

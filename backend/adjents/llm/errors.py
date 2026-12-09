@@ -2,13 +2,14 @@
 
 Raised by LLM clients when the call succeeded at the HTTP level but the response is
 unusable: declined, cut off at a limit, empty or stopped for an unexpected reason.
-Callers neither retry nor wrap them: their retry loops cover invalid output only —
-JSON that does not parse, and in org generation also a wrong schema or structure —
-and call the client outside the `try`, so LLM errors are never retried. They
-propagate to the caller's caller — today the smoke scripts, later the API layer,
-which maps refusals and truncations to distinct outcomes. Transport errors (rate
-limits, 5xx, network) are not covered here: they are still raised by the provider
-SDK (mapping planned in step 10).
+Callers neither retry nor wrap them: retries cover invalid output only. The loops of
+org generation, team setup and reconfiguration retry JSON that does not parse (org
+generation also a wrong schema or structure) and call the client outside their
+`try`; `complete_structured_with_retry()`, used by the Generator interview, catches
+`LLMOutputValidationError` only. These errors propagate to the caller's caller —
+today the smoke scripts, later the API layer, which maps refusals and truncations to
+distinct outcomes. Transport errors (rate limits, 5xx, network) are not covered
+here: they are still raised by the provider SDK (mapping planned in step 10).
 
 Invalid output has its own error when a client validates the response against an
 expected output type: `LLMOutputValidationError`, for a complete response whose

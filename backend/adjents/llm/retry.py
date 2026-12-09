@@ -13,7 +13,8 @@ line per failure: its location and Pydantic's message, without the input value.
 Nothing it adds to the conversation is returned or stored.
 
 Place in the flow: called by an orchestrator in place of
-`client.complete_structured()`.
+`client.complete_structured()`; today by the Generator interview
+(`generator/interview.py`), for its turns and its business context extraction.
 
 Entry point: `complete_structured_with_retry()`.
 

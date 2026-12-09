@@ -33,7 +33,7 @@ adjents/
 │   │   └── prompts/             # All prompts as .md files, loaded at runtime
 │   │       ├── agent/           # intro, extract_agent_adjustments, think_and_act, memory_summary
 │   │       ├── coo/             # daily_planning
-│   │       └── generator/       # interview, org_generation, extract_business_context
+│   │       └── generator/       # interview, extract_business_context, output_correction, org_generation
 │   ├── scripts/                 # Manual smoke tests (require API keys, not run by CI)
 │   ├── tests/
 │   ├── pyproject.toml
@@ -350,14 +350,16 @@ class Message(BaseModel):
     from_agent: str                  # agent_id, "user", or "generator"
     to_agent: str                    # agent_id, "user", or "generator"
     content: str
-    metadata: dict[str, JsonValue]   # routing context, tracing; no NaN or infinity
+    metadata: dict[str, JsonValue]   # routing, tracing, sender state; no NaN or infinity
     parent_message_id: str | None    # for threading
     created_at: AwareDatetime
 ```
 
 `"user"` and `"generator"` are sentinels: neither the user nor the Generator Agent has
 an `AgentSpec`. `metadata` holds JSON values only (no datetime, tuple or set), since
-it is stored as JSON text and sent as JSON.
+it is stored as JSON text and sent as JSON. The interview keeps a Generator turn's
+state there (`ready_to_generate`, `missing_mandatory_info`), next to its text in
+`content`.
 
 ### `Memory`
 
@@ -1193,6 +1195,7 @@ absolute path) is rejected.
 | Event | Prompt |
 | --- | --- |
 | Onboarding interview starts | `generator/interview` |
+| The interview concludes: extract the business context | `generator/extract_business_context` |
 | An interview turn or the extraction returns invalid output | `generator/output_correction` |
 | Generator produces the org | `generator/org_generation` |
 | Post-generation team setup: agent introduction | `agent/intro` |

@@ -33,9 +33,10 @@ class Message(BaseModel):
             (the Generator Agent, which has no `AgentSpec`).
         to_agent: Recipient: an agent id or a sentinel, as for `from_agent`.
         content: Message text.
-        metadata: Free-form routing and tracing data, JSON values only: no
-            datetime, tuple or set, no NaN or infinity (it is stored as JSON text
-            and sent as JSON).
+        metadata: Free-form data the sender attaches: routing and tracing, or
+            state, such as an interview turn's `ready_to_generate` and
+            `missing_mandatory_info`. JSON values only: no datetime, tuple or
+            set, no NaN or infinity (it is stored as JSON text and sent as JSON).
         parent_message_id: Id of the message this one replies to, for threading;
             None for a thread start.
         created_at: Send time.
