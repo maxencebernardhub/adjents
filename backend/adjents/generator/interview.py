@@ -150,7 +150,9 @@ class GeneratorInterview:
     The interview commits the session it is given after each turn and rolls it back
     when a write fails: changes the caller left pending in that session are
     committed or discarded with the turn. A missing or malformed `generator/`
-    prompt raises the error of `PromptLoader.get()` at the first call reading it.
+    prompt raises the error of `PromptLoader.get()` at the first call reading it;
+    `start()` raises `ValueError` when its `kickoff_message` is missing, blank or not
+    text.
 
     Args:
         client: LLM client of the turns and the extraction.
@@ -186,13 +188,19 @@ class GeneratorInterview:
             The opening turn.
 
         Raises:
+            ValueError: The interview prompt's `kickoff_message` is missing, blank
+                or not text; raised before any LLM call.
             LLMResponseError: The response is refused, truncated or otherwise
                 unusable.
             LLMOutputValidationError: The reply fails validation twice.
             SQLAlchemyError: The write fails; the session is rolled back.
         """
         prompt = self._loader.get("generator/interview")
-        kickoff = str(prompt.frontmatter.get("kickoff_message", "Hello."))
+        kickoff = prompt.frontmatter.get("kickoff_message")
+        if not isinstance(kickoff, str) or not kickoff.strip():
+            raise ValueError(
+                "Prompt 'generator/interview' needs a non-blank kickoff_message."
+            )
         turn = await self._next_turn(
             prompt.content, [{"role": "user", "content": kickoff}]
         )

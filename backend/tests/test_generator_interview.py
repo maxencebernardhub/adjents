@@ -96,10 +96,12 @@ _EXTRACTION = BusinessContextExtraction(
     additional_context=None,
 )
 
-# The bodies of the stub prompts written by the `loader` fixture.
+# The bodies of the stub prompts written by the `loader` fixture, and the kickoff
+# its interview prompt sets.
 _INTERVIEW_SYSTEM = "# Interview\nConduct the interview."
 _EXTRACTION_SYSTEM = "# Extract\nExtract the JSON."
 _CORRECTION = "Fix the reply."
+_KICKOFF = "Hello."
 
 # The keyword arguments of every turn call.
 _TURN_KWARGS: dict[str, object] = {
@@ -215,12 +217,12 @@ def mock_client() -> MagicMock:
 
 @pytest.fixture
 def loader(tmp_path: Path) -> PromptLoader:
-    """A loader on stub `generator/` prompts; the interview prompt sets no
-    `kickoff_message`, so `start()` sends its default."""
+    """A loader on stub `generator/` prompts; the interview prompt's
+    `kickoff_message` is `_KICKOFF`."""
     prompts_dir = tmp_path / "prompts"
     (prompts_dir / "generator").mkdir(parents=True)
     (prompts_dir / "generator" / "interview.md").write_text(
-        f"---\nversion: 1\n---\n{_INTERVIEW_SYSTEM}"
+        f'---\nversion: 1\nkickoff_message: "{_KICKOFF}"\n---\n{_INTERVIEW_SYSTEM}'
     )
     (prompts_dir / "generator" / "extract_business_context.md").write_text(
         f"---\nversion: 1\n---\n{_EXTRACTION_SYSTEM}"
@@ -257,7 +259,7 @@ async def test_start_sends_the_kickoff_with_the_interview_prompt(
     await interview.start()
 
     mock_client.complete_structured.assert_awaited_once_with(
-        [{"role": "user", "content": "Hello."}], **_TURN_KWARGS
+        [{"role": "user", "content": _KICKOFF}], **_TURN_KWARGS
     )
 
 
@@ -281,6 +283,30 @@ async def test_start_takes_the_kickoff_from_the_prompt(
     rows = await _committed(async_session, MessageTable)
     kickoffs = [message_from_table(r).content for r in rows if r.from_agent == "user"]
     assert kickoffs == ["Bonjour."]
+
+
+@pytest.mark.parametrize(
+    "kickoff_line",
+    ["", 'kickoff_message: ""\n', 'kickoff_message: "   "\n', "kickoff_message: 42\n"],
+    ids=["missing", "empty", "blank", "not-a-string"],
+)
+async def test_start_without_a_usable_kickoff_raises_before_any_call(
+    kickoff_line: str,
+    loader: PromptLoader,
+    tmp_path: Path,
+    mock_client: MagicMock,
+    async_session: AsyncSession,
+) -> None:
+    """The kickoff is prompt text: the code has no fallback for it."""
+    (tmp_path / "prompts" / "generator" / "interview.md").write_text(
+        f"---\nversion: 1\n{kickoff_line}---\n{_INTERVIEW_SYSTEM}"
+    )
+
+    with pytest.raises(ValueError, match="kickoff_message"):
+        await GeneratorInterview(mock_client, loader, async_session).start()
+
+    mock_client.complete_structured.assert_not_awaited()
+    assert await _committed(async_session, ConversationTable) == []
 
 
 async def test_start_creates_conversation_in_db(
@@ -324,7 +350,7 @@ async def test_a_generator_turn_stores_its_text_and_its_state(
             "legal_status",
         ],
     }
-    assert stored["user"].content == "Hello."
+    assert stored["user"].content == _KICKOFF
     assert stored["user"].metadata == {}
 
 
@@ -373,7 +399,7 @@ async def test_reply_sends_the_whole_history_with_the_interview_prompt(
 
     mock_client.complete_structured.assert_awaited_with(
         [
-            {"role": "user", "content": "Hello."},
+            {"role": "user", "content": _KICKOFF},
             _replayed(first),
             {"role": "user", "content": "I am Alex."},
             _replayed(second),
@@ -510,7 +536,7 @@ async def test_reply_resent_after_a_failed_call_sends_one_user_turn(
     await iv.reply("Evenings, weekdays only.")
 
     assert mock_client.complete_structured.await_args.args[0] == [
-        {"role": "user", "content": "Hello."},
+        {"role": "user", "content": _KICKOFF},
         _replayed(first),
         {"role": "user", "content": "Evenings, weekdays only."},
     ]
@@ -538,7 +564,7 @@ async def test_an_invalid_turn_is_retried_with_the_failures(
     retry = mock_client.complete_structured.await_args_list[1]
     assert retry.args == (
         [
-            {"role": "user", "content": "Hello."},
+            {"role": "user", "content": _KICKOFF},
             {"role": "assistant", "content": _CONCLUDES_WITH_MISSING},
             {"role": "user", "content": _CONCLUDES_WITH_MISSING_FEEDBACK},
         ],
@@ -547,7 +573,7 @@ async def test_an_invalid_turn_is_retried_with_the_failures(
     assert len(await _committed(async_session, MessageTable)) == 2
     await interview.reply("I am Alex.")
     assert mock_client.complete_structured.await_args.args[0] == [
-        {"role": "user", "content": "Hello."},
+        {"role": "user", "content": _KICKOFF},
         _replayed(_AGENT_TURN),
         {"role": "user", "content": "I am Alex."},
     ]
@@ -769,7 +795,7 @@ async def test_closing_reply_resent_after_a_failed_extraction_creates_the_contex
 
     calls = mock_client.complete_structured.await_args_list
     assert calls[4].args[0] == [
-        {"role": "user", "content": "Hello."},
+        {"role": "user", "content": _KICKOFF},
         _replayed(_AGENT_TURN),
         {"role": "user", "content": "I am ready."},
     ]
@@ -808,7 +834,7 @@ async def test_resume_then_reply_sends_the_stored_history_in_order(
     await iv2.reply("I design apps.")
 
     assert mock_client.complete_structured.await_args.args[0] == [
-        {"role": "user", "content": "Hello."},
+        {"role": "user", "content": _KICKOFF},
         _replayed(first),
         {"role": "user", "content": "I am Alex."},
         _replayed(second),
@@ -1000,7 +1026,7 @@ async def test_reply_with_a_failed_commit_rolls_back_and_keeps_memory(
     assert len((await async_session.exec(select(MessageTable))).all()) == 3
     await iv.reply("Evenings, weekdays only.")
     assert mock_client.complete_structured.await_args.args[0] == [
-        {"role": "user", "content": "Hello."},
+        {"role": "user", "content": _KICKOFF},
         _replayed(first),
         {"role": "user", "content": "Evenings, weekdays only."},
     ]
@@ -1065,7 +1091,7 @@ async def test_reply_whose_commit_fails_keeps_memory_and_the_stored_conversation
     assert len((await async_session.exec(select(MessageTable))).all()) == 2
     await iv.reply("Evenings, weekdays only.")
     assert mock_client.complete_structured.await_args.args[0] == [
-        {"role": "user", "content": "Hello."},
+        {"role": "user", "content": _KICKOFF},
         _replayed(first),
         {"role": "user", "content": "Evenings, weekdays only."},
     ]
