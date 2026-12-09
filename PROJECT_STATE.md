@@ -1,6 +1,6 @@
 # Project State
 
-> Updated: 2026-12-03 | Branch: refactor/walkthrough-interview | Milestone: v0.1 — MVP
+> Updated: 2026-12-09 | Branch: refactor/walkthrough-interview | Milestone: v0.1 — MVP
 
 ---
 
@@ -15,7 +15,7 @@ the Next steps plan below.
 | Project scaffold | n/a | n/a | n/a | n/a | n/a | n/a | ✅ |
 | Core Pydantic models (`AgentSpec`, `AgentState`, `Message`, etc.) | n/a | n/a | ✅ | n/a | ✅ ² | ✅ ² | ✅ |
 | Database layer (SQLModel + SQLite) | n/a | n/a | ✅ | n/a | ✅ ² | ✅ ² | ✅ |
-| Generator Agent — interview | ✅ | ✅ | ✅ | ✅ | — (step 6) | ✅ ¹ | ✅ |
+| Generator Agent — interview | ✅ | ✅ | ✅ | ✅ | ✅ ³ | ✅ ³ | ✅ |
 | Generator Agent — org generation | ✅ | ✅ | ✅ | ✅ | — (step 7) | ✅ ¹ | ✅ |
 | Post-generation team setup (user ↔ agents) | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ (step 8) | ✅ |
 | Task entity (per-agent task queue) + routing inputs | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ |
@@ -39,6 +39,9 @@ is re-run during the walkthrough step, since the code will change significantly
 
 ² Reviewed in step 4.5 (spec) and 4.6 (code); step 4.7 fixed every finding routed to
 it. Findings routed to other steps (6–8, Technical debt) are tracked there.
+
+³ Reviewed in step 6.5 (spec and code); step 6.5 fixed every finding routed to it.
+Findings routed to other steps (10.1, 10.2, Technical debt) are tracked there.
 
 ---
 
@@ -2648,8 +2651,37 @@ Details in the walkthrough, section "6.4 — Docstrings and comments".
   a decision id in a `team_setup.py` comment → 8.7; moving the interview's errors to
   their own module → Technical debt (FastAPI app).
 
-**Stopped at:** 6.4 done. Next: 6.5 (spec review, then code review, then fixes with
-F110, F119, F120).
+### Step 6.5 — reviews and fixes (`907ca71` to `3aec326`, 2026-12-09)
+
+Details in the walkthrough, section "6.5 — Reviews and fixes"; reports in
+`docs/reviews/2026-12-09-interview-spec-review.md` and
+`docs/reviews/2026-12-09-interview-code-review.md`.
+
+- Spec review (`907ca71`): ⚠️ in the strict sense, no violation; 7 findings
+  (F121–F127, all 🟢). Code review (`b355a64`): approved with minor fixes; 10
+  findings (F128, F129 🟠; F130–F137 🟢). Each verified by the main session (probes,
+  mutants on the full suite): all confirmed, F137 in part.
+- Fixed, one commit each (a red first where behavior changed, then mutants): F110
+  (`56124d3`), F125 (`ffba957`), F119 (`daac218`), F120 (`f1328a9`), F124 and F131
+  (`6f358d5`), F128 (`a164677`), F129 (`64b6780`), F134 (`eb506b6`), F136
+  (`b6cd71c`), F127 (`a5dcce0`); F121, F126 and F137's `Raises:` line (`cff16b3`);
+  F122, extraction prompt version 3 (`cf74c11`); the specs' header note (`a26b067`).
+- Decided (each recommendation approved): the interview errors moved to
+  `generator/interview_errors.py` (`0761ee3`) before the fixes took `interview.py`
+  past 500 lines; `InterviewAlreadyStartedError` (F119); a stored turn no longer
+  valid raises `ValidationError` at `resume()` (F124); the specs' header note is the
+  model for 7.5 and 8.x; a resolved Technical debt entry is removed.
+- Corrections to the presentation: F127 left out of the fix order, then fixed;
+  "11 times" for 10 in the code review report; two validated docstrings corrected
+  before their commit; two plan statements; F129 committed before its diff was shown.
+- Sizes: `interview.py` 457 → 436, `interview_errors.py` new (101),
+  `test_generator_interview.py` 1,154 → 1,491, `test_generator_interview_errors.py`
+  new (62). Tests 905 → 925. Next finding: F138.
+- Routed: F122's scenario and F123 → 10.1; F130 → 10.2; F132, F133 → the F30 entry;
+  F135 → Technical debt (v0.2); F137's empty text → Technical debt (FastAPI app).
+
+**Stopped at:** step 6 complete (6.1–6.5). Next: the PR, on request; after its merge,
+the interlude (Project tracking files).
 
 ---
 
@@ -3091,14 +3123,17 @@ Branch: `refactor/walkthrough-interview`
     with the docstrings): check that it still holds one responsibility
   - Done on 2026-12-09: `interview.py` 457 lines, one responsibility, kept whole
     (Q3); F116–F118 fixed; F119, F120 routed to 6.5
-- [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
-  0012) + code review, fixes
+- [x] 6.5 (✅ blocks 6.5.1–6.5.4, `907ca71` to `3aec326`) Spec review (against the
+  2026-05-20 Feature Brief; LLM calls against ADR 0012) + code review, fixes
   - From 6.3.6 (F110): `start()` falls back to `"Hello."` when the prompt has no
     `kickoff_message`, prompt text in Python → make the key required
   - From 6.4 (F119): a second `start()` on a used instance keeps the earlier
     messages in memory → refuse it or start from an empty state (TDD)
   - From 6.4 (F120): `resume()` sets the conversation and the completion before
     converting the rows → set the state once every row is converted (TDD)
+  - Done on 2026-12-09: both reviews (F121–F137); F110, F119–F122, F124–F129, F131,
+    F134, F136 and F137's `Raises:` line fixed; the rest routed to 10.1, 10.2 and
+    Technical debt
 
 ### Interlude — Project tracking files
 
@@ -3288,7 +3323,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
     for evals and for an agent-reasoning UI. From step 6 (F101): turn the interview
     smoke scenarios into an eval — N runs per scenario and per provider, pass rate
     per check. From step 6 (F106): measure with that eval whether sending the thinking
-    blocks back between interview turns improves the interview, at its input-token cost
+    blocks back between interview turns improves the interview, at its input-token cost.
+    From step 6.5: a scenario with an assumption the user leaves uncorrected (F122),
+    and a check that a domain the user keeps is not staffed (F123)
   - Prompt caching (measure `usage.cache_read_input_tokens` with the traces)
   - Input overhead of structured-output schemas (about 208 input tokens for a
     one-field model, one call in the step 4b probes): measure with the traces
@@ -3307,7 +3344,10 @@ Branch: `feat/llm-router` — full `/feature` workflow
   `extra="forbid"` and the caller's retry. From step 6 (F106): decide whether the
   contract carries thinking blocks back (provider-specific, billed as input); if so,
   every replayed assistant turn must equal the text the API returned, while the
-  interview rebuilds its JSON (D4): store the raw output or prove the rebuild identical
+  interview rebuilds its JSON (D4): store the raw output or prove the rebuild identical.
+  From step 6.5 (F130): with a provider that does not enforce the schema, an unknown
+  key written by the model reaches `LLMOutputValidationError`'s message and the
+  WARNING log; put a placeholder there, keep the key in the retry feedback
 - [ ] 10.3 Local models: update Ollama; research recent models suited to 24 GB RAM;
   mini benchmark on Adjents tasks (JSON validity, instruction following, tokens/s);
   choose the embedding model for Chroma; remove unused local models
@@ -3396,7 +3436,10 @@ Branch: `feat/llm-router` — full `/feature` workflow
 - Appending a message rewrites the whole `Conversation.message_ids` JSON array
   (read-modify-write, `GeneratorInterview._persist_messages()`), and `Message` has no
   `conversation_id`: with concurrent writers, messages would be lost →
-  **MessageDispatcher** design (walkthrough F30; same code as step 6.2)
+  **MessageDispatcher** design (walkthrough F30; same code as step 6.2). Also (step
+  6.5, F132, F133): after another instance concluded, an ordinary turn is accepted
+  and drops the closing exchange from `message_ids`; two `reply()` calls in flight
+  on one instance are not refused — a guard per conversation, with this design
 - No schema migration strategy (`create_all` never alters an existing table) →
   **step 5.1b**: decided in ADR 0014 (drop and recreate behind a schema version
   guard, plan block 4); its exit condition is tracked with the FastAPI app (below)
@@ -3505,11 +3548,16 @@ Branch: `feat/llm-router` — full `/feature` workflow
   must keep the user's text for a retry; `resume()` returns nothing, so the route needs
   a way to learn whether the interview is finished and to get its `BusinessContext`;
   the route knows the interface language: pass it to `start()` so the opening turn is
-  in the user's language (today it is English, step 6.3.0, F94) → **FastAPI app**
-  feature, with the onboarding route (step 6, 6.2b-C)
-- `generator/interview.py` is at 457 lines (500 = hard limit) with one responsibility:
-  before the onboarding route makes it grow, move the interview's errors to their own
-  module → **FastAPI app** feature, with the onboarding route (step 6.4, Q3)
+  in the user's language (today it is English, step 6.3.0, F94); `reply()` sends an
+  empty or blank text as is, so the route's input validation refuses it (step 6.5,
+  F137) → **FastAPI app** feature, with the onboarding route (step 6, 6.2b-C)
+- Extraction transcript and real-world execution: a user message can forge `Agent:`
+  blocks in the transcript the extraction reads (plain `User:` / `Agent:` prefixes);
+  low risk while the user is its only author and nothing is executed. Before
+  real-world execution: speaker boundaries the user cannot forge, an autonomy
+  setting the user confirms (not the `autonomy_preference` free text), and the
+  extracted fields pasted into the org generation prompt → **v0.2 real-world
+  execution** (step 6.5, F135)
 
 ---
 
@@ -3681,3 +3729,14 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-09 | (6.4, Q2) The interview docstrings state the contract (one `start()`, on a new instance; `ValueError` on a malformed row); F119 and F120 are fixed in 6.5 | The docstring stays true after the fix; no known defect written into a docstring (as `render()` in 4.4). Rejected: describing the current behavior, a behavior change in a documentation step |
 | 2026-12-09 | (6.4, Q3) `generator/interview.py` stays one module at 457 lines; its errors move out first when the onboarding route makes it grow | One responsibility, the interview and its persistence; 300 is a review trigger and docstrings are never cut to fit. Rejected: the errors in their own module now (cosmetic, as 6.3.0 S), shorter docstrings |
 | 2026-12-09 | (6.4, Q4) The interview smoke scripts get their false sentences corrected, a finding number removed from a docstring and five functions documented; the reading lists keep their finding numbers | The reading lists are output printed for the reader of a paid run, to find the decision to check in the walkthrough; a docstring is code. Rejected: the false sentences only, deferring to 8.6 |
+| 2026-12-09 | (6.5) Step 6.5: spec review, then code review (prompts validated before each run, one run each, read-only), each finding verified by the main session, then fixes in TDD with mutants, one commit per fix | The 4.5–4.7 and step 5 method; a subagent's finding is a claim until checked (a recommendation, a scope and a count were corrected) |
+| 2026-12-09 | (6.5, F121, F126, F137) One documentation commit for the §9 row, the "Related ADRs" lines and the `Raises:` line of the SDK's transport errors | Three text-only fixes, one syntax tree proof. Rejected: loading the correction prompt only after a failure (F121) |
+| 2026-12-09 | (6.5, F122) The extraction prompt records an assumption the Generator stated and the user did not correct (version 3); a scenario is routed to 10.1 | F113 treats the item as collected; otherwise a nullable field could flip to `null`, the opposite of the assumption. Rejected: asking the user to confirm (a third ask), routing or accepting |
+| 2026-12-09 | (6.5) The interview errors move to `generator/interview_errors.py`, before the fixes | The decided fixes would have taken `interview.py` (465 lines) past 500; brings forward the move 6.4 Q3 routed to the FastAPI app. Rejected: splitting at the limit (a commit doing two things), shorter docstrings |
+| 2026-12-09 | (6.5, F119) `InterviewAlreadyStartedError` on a second `start()` or `resume()`; the guard tests `_conversation` | An instance holds one conversation; `_conversation` is set only after a commit, so `start()` can follow a failed first commit. Rejected: resetting the state in `start()`, refusing `start()` only |
+| 2026-12-09 | (6.5, F124, F131) Stored Generator turns are validated at `resume()` (Pydantic's `ValidationError`, a `ValueError`); the stored text wins over `metadata` | A malformed turn fails once, at load time, like a malformed row. Rejected: widening `ConversationCorruptedError`, a new error class, a full shape check |
+| 2026-12-09 | (6.5, F128) A cancellation during a turn's write is rolled back (`except BaseException`); a cancellation after a completed `COMMIT` is documented | Decision 6.2b-C1 lists cancellation among a turn's failures. Rejected: documenting only, routing to the onboarding route |
+| 2026-12-09 | (6.5) Routed: F122's scenario and F123 → 10.1; F130 → 10.2; F132, F133 → the F30 entry; F135 → a new entry (v0.2 real-world execution); F137's empty text → the onboarding route | Each needs a component that does not exist yet (the eval, the other clients, the MessageDispatcher, the route) or real-world execution |
+| 2026-12-09 | (6.5, F136) The smoke's `expect_missing` is typed `tuple[MandatoryItem, ...]` and `not_empty` tests each item | A misspelt key failed only after the paid calls; `[""]` passed. Rejected: routing to 8.6 |
+| 2026-12-09 | (6.5) The interview Brief and plan carry a two-line header note: an updated status and a pointer to the spec review's "Superseded items verified" table; the model for 7.5 and 8.x | The reader of a spec learns it is partly superseded without the historical text being rewritten. Rejected: annotating each item, no note (6.4 Q1) |
+| 2026-12-09 | (6.5) A resolved Technical debt entry is removed and its removal recorded here; the `interview.py` size entry is removed (errors moved) | Until the interlude's register gives each entry a status (TD-nn) |
