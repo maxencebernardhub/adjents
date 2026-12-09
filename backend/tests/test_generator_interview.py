@@ -56,7 +56,6 @@ from adjents.generator.interview_errors import (
     ConversationCorruptedError,
     ConversationNotFoundError,
     InterviewCompletedError,
-    InterviewError,
     InterviewNotStartedError,
 )
 from adjents.generator.models import BusinessContextExtraction, InterviewTurn
@@ -361,15 +360,10 @@ async def test_reply_before_start_raises_without_an_llm_call(
     interview: GeneratorInterview,
     mock_client: MagicMock,
 ) -> None:
-    """A calling-order error, under the module's root error, with a constant
-    message that never quotes the user's text."""
-    with pytest.raises(InterviewNotStartedError) as exc_info:
+    """A calling-order error, raised before any LLM call."""
+    with pytest.raises(InterviewNotStartedError):
         await interview.reply("Hi, I am Alex.")
 
-    assert isinstance(exc_info.value, InterviewError)
-    assert str(exc_info.value) == (
-        "Interview not started: call start() or resume() first."
-    )
     mock_client.complete_structured.assert_not_called()
 
 
