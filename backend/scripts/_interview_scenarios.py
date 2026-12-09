@@ -18,10 +18,13 @@ concludes, the extracted facts), never on the order of the questions.
 from dataclasses import dataclass
 from typing import Literal
 
+from adjents.generator.models import MandatoryItem
+
 # `equals`: the field equals the value (a list field compares as a tuple).
 # `contains_all` / `contains_any`: every / at least one needle appears in the
 # fields' text, case and hyphens ignored (list items joined).
-# `not_empty`: the field is neither None, nor empty, nor blank.
+# `not_empty`: the field is neither None, nor empty, nor blank; a list needs a
+# non-blank item.
 FieldRule = Literal["equals", "contains_all", "contains_any", "not_empty"]
 
 
@@ -33,13 +36,13 @@ class Turn:
         text: The message sent to the interview.
         may_conclude: The interview may conclude on this turn (a "yes" to the
             last closing question); concluding on any other turn fails a check.
-        expect_missing: Item keys the Generator's reply to this turn must still
-            list as missing.
+        expect_missing: Item keys (`MandatoryItem`) the Generator's reply to this
+            turn must still list as missing.
     """
 
     text: str
     may_conclude: bool = False
-    expect_missing: tuple[str, ...] = ()
+    expect_missing: tuple[MandatoryItem, ...] = ()
 
 
 @dataclass(frozen=True)

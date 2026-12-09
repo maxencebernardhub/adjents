@@ -104,11 +104,12 @@ def _check_expectation(context: BusinessContext, expect: Expect) -> Check:
         actual = values[0]
         actual = tuple(actual) if isinstance(actual, list) else actual
         return Check(name, actual == expect.value, f"got {shown!r}")
-    if expect.rule == "not_empty":
-        return Check(name, any(v and str(v).strip() for v in values), f"got {shown!r}")
     items = [
         v for value in values for v in (value if isinstance(value, list) else [value])
     ]
+    if expect.rule == "not_empty":
+        filled = any(item is not None and str(item).strip() for item in items)
+        return Check(name, filled, f"got {shown!r}")
     text = _normalized("\n".join(str(item) for item in items if item is not None))
     needles = expect.value if isinstance(expect.value, tuple) else (str(expect.value),)
     found = [_normalized(needle) in text for needle in needles]
