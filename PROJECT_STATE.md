@@ -2533,8 +2533,34 @@ Details in the walkthrough, section "6.3.5 — Structured outputs in the intervi
   new 213, `interview.md` 82 → 68, `extract_business_context.md` 70 → 13. Tests
   885 → 904.
 
-**Stopped at:** 6.3.5 done. Next: block 6.3.6 (task text of the interview prompts: the
-6.3.0 decisions, behavior sections in prose, frontmatter `version: 2`).
+### Block 6.3.6 — the interview prompts for Claude 5.5 (`ab703db`, `799609b`, 2026-12-09)
+
+Details in the walkthrough, section "6.3.6 — The interview prompts for Claude 5.5".
+
+- Every text the model reads approved word for word before writing (`interview.md` in
+  two validations, then the extraction prompt). H2 and H12, cited in 6.3.0 but kept
+  outside the repository, now recorded in the walkthrough.
+- Decided: Q1a A (`##` headings, item table kept); Q1b B (the three closing questions
+  as a numbered list of intents: the user's choice against the recommendation, an
+  exception to F104's prose for this list only); Q2 A (`kickoff_message` stays
+  `"Hello."`, described as an automatic first message); Q3 A (F110 tested now, the
+  default routed to 6.5); Q4 (extraction: task and reader, facts versus suggestions,
+  the transcript's form).
+- `ab703db`: both prompts rewritten, `version: 2`; F93–F97, F102–F104, H2 and H12
+  applied (behavior checked in 6.3.7 and 6.3.8). The availability row omits "agents may
+  work outside these hours", false until 7.3. No `models.py` description changed. No
+  red, no mutation (prompt text only).
+- `799609b` (F110, 🟢): no test wrote `kickoff_message`; the mutation reading the
+  constant survived (904 green). New test with a stub kickoff, green at once, 2
+  mutations killed.
+- Sizes: `interview.md` 68 → 107, `extract_business_context.md` 13 → 26,
+  `test_generator_interview.py` 1,096 → 1,118. Tests 904 → 905. Next finding: F111.
+- Routed: the availability row's wording → 7.3; the `"Hello."` default (F110) → 6.5.
+- Correction to the presentation: the announced prompt sizes (≈ 85 and 31 lines) were
+  wrong.
+
+**Stopped at:** 6.3.6 done. Next: block 6.3.7 (interview smoke scenarios `alex`,
+`fr`, `noname`, `closing-no` with automatic checks; F99–F101).
 
 ---
 
@@ -2960,11 +2986,16 @@ Branch: `refactor/walkthrough-interview`
   - 6.3.5 done on 2026-12-08 (`742edf5`, `ab63128`, `46f3be5`, `a49efea`, `b0bff60`):
     `llm/retry.py` helper, `InterviewNotStartedError`, turns and extraction on
     structured outputs, ADR 0012 amended; F79, F82, F83, F87, F88, F91 fixed
+  - 6.3.6 done on 2026-12-09 (`ab703db`, `799609b`): both interview prompts
+    rewritten (`version: 2`) along the 6.3.0 decisions, H2 and H12; F110 fixed (the
+    kickoff read from the prompt is tested)
 - [ ] 6.4 Docstrings + comments
   - From 6.3.5: `interview.py` is at 319 lines (300 = review trigger, ≈ 360 expected
     with the docstrings): check that it still holds one responsibility
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
+  - From 6.3.6 (F110): `start()` falls back to `"Hello."` when the prompt has no
+    `kickoff_message`, prompt text in Python → make the key required
 
 ### Interlude — Project tracking files
 
@@ -3025,7 +3056,9 @@ Branch: `refactor/walkthrough-org-generation`
   file; agents default to `work_hours = null` unless their role or a constraint the
   user stated justifies a window, the business context's `user_availability` given as
   context; the interview announces no team (6.3.0, F102), so nothing to match; retries
-  go through the `llm/` retry-with-feedback helper written in 6.3.5 (6.3.0, S)
+  go through the `llm/` retry-with-feedback helper written in 6.3.5 (6.3.0, S). From
+  6.3.6: once agents default to no window, the availability row of `interview.md`
+  may say that the agents can work outside the user's hours
 - [ ] 7.4 Docstrings + comments
 - [ ] 7.5 Spec review (against the 2026-05-22 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
@@ -3523,3 +3556,6 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-08 | (6.3.5, Q1) `complete_structured_with_retry()` takes the client and the same arguments as `complete_structured()` plus the correction text; two attempts fixed by the code; the retry's `user` turn is the correction then one `- location: message` line per failure | mypy checks every argument; the 10.2 protocol changes one annotation; D5's reason holds for every caller, and a default would be the silent value ADR 0012 avoids. Rejected: a call function per caller, an `attempts` argument |
 | 2026-12-08 | (6.3.5, Q2) A Generator turn is replayed as `model_dump_json()` of the turn rebuilt from `content` and `metadata` | The type serializes itself, fields in model order, accents unescaped (checked). Rejected: `json.dumps` (`\u00e9` sent back, more tokens), `json.dumps(ensure_ascii=False)` (a second definition of the form) |
 | 2026-12-08 | (6.3.5) A correction prompt starts with a `#` heading like the other prompts, rather than a markdownlint exception | MD041 keeps protecting every prompt; the heading costs little and marks the message as not the user's. Rejected: disabling MD041 for `prompts/` (first recommendation, re-examined after the user's question), accepting the warning |
+| 2026-12-09 | (6.3.6) Interview prompt: behavior sections in prose under `##` headings, the item table kept; the three closing questions a numbered list of their intents; the kickoff stays `"Hello."`, described as an automatic first message, no longer quoted | Steps whose order matters are numbered (docs "Prompting best practices"); run 1's markdown mirrored the bullets, not the headings; a kickoff stating what it is would be stored and shown as the user's text. Rejected: the closing questions in prose (recommended, the user chose the list), XML sections, a descriptive kickoff |
+| 2026-12-09 | (6.3.6) Extraction prompt: what the user stated or agreed to is recorded; the Generator's unconfirmed suggestions are not facts; shaping what the user said is allowed, adding to it is not | Ends the contradiction between "infer" and "Do not invent or infer"; a guess becomes part of the team. Rejected: keeping the blanket ban on inference (forbids grouping tasks into domains and deriving the language code) |
+| 2026-12-09 | (F110) `start()` reading `kickoff_message` is tested with a stub kickoff; the `"Hello."` default is removed in 6.5 | The default equals the real value, so the read was unproven (surviving mutation). Rejected: routing the test to 6.5, making the key required now (touches `interview.py` and every stub) |
