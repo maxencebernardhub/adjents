@@ -1814,3 +1814,146 @@ both scripts (`MYPYPATH=scripts`) and of the package, clean.
 
 Fixed in this block: F99, F100, F101 (smoke scenarios; the eval stays in 10.1), F111.
 Next number: F112.
+
+---
+
+## 6.3.8 — Second paid run (2026-12-09)
+
+Block 6.3.8 of the 6.3 plan: the four smoke scenarios of 6.3.7 against the real API,
+one paid run at a time, each approved by the user just before with its estimated cost.
+Three runs exposed a defect; each was fixed, its text approved word for word, and the
+scenario played again (`47e761c`, `a009bfc`, `98b01ca`, `5d10aec`). With this block,
+6.3 is complete.
+
+### Cost estimate — block 6.3.8
+
+- Prices checked in the docs ("Pricing"): Claude Opus 5.5, $4 / MTok input, $20 / MTok
+  output, unchanged since run 1.
+- Structured outputs add an injected system prompt describing the format; the docs
+  ("Structured outputs") say only that input tokens are "slightly higher". Estimated
+  from the transformed schemas plus an assumed 300 tokens per call: ≈ 700 tokens per
+  turn, ≈ 1,460 for the extraction.
+- Estimate (3.5 characters per token, every scripted turn played, 1,000 output tokens
+  per call): `alex` and `fr` ≈ $0.44 each, `noname` ≈ $0.62, `closing-no` ≈ $0.58,
+  ≈ $2.10 in all. After `alex`, recalibrated on the measured output (≈ 580 tokens per
+  call): ≈ $1.30 for the other three.
+- Command, from `backend/`, output in the session scratchpad, the key loaded by the
+  script; `PYTHONUNBUFFERED=1` keeps the log lines (stderr) next to the turns they
+  belong to, the reading trap of run 1:
+
+  ```bash
+  env -u ANTHROPIC_BASE_URL -u ANTHROPIC_CUSTOM_HEADERS PYTHONUNBUFFERED=1 \
+    uv run python scripts/smoke_generator_interview.py --scenario <name> --llm-debug
+  ```
+
+### Runs — block 6.3.8
+
+| Run | Prompt | Checks | Calls | Output tokens | Cost (output measured, input estimated) | Outcome |
+| --- | :-: | --- | :-: | --: | --: | --- |
+| `alex` 1 | v2 | 3 / 5, never concluded | 11 | 8,496 | ≈ $0.35 | F112, F113 |
+| `alex` 2 | v3 | 13 / 13 | 12 | 6,985 | ≈ $0.34 | — |
+| `fr` 1 | v3 | 12 / 13 (dash lines) | 12 | 7,777 | ≈ $0.36 | F114 |
+| `fr` 2 | v3 | 12 / 12 | 12 | 7,155 | ≈ $0.34 | Second sample, asked by the user |
+| `noname` 1 | v3 | 11 / 12 | 15 | 8,512 | ≈ $0.47 | F115 |
+| `noname` 2 | v4 | 12 / 12 | 15 | 8,968 | ≈ $0.48 | — |
+| `closing-no` | v4 | 13 / 13 | 14 | 7,309 | ≈ $0.43 | — |
+
+Every call ended with `end_turn`; no retry; at most 1,142 output tokens in a call.
+Total ≈ $2.77. Every extracted fact the scenarios state was found in the final runs.
+`alex` and `fr` were not played again on v4: its change applies only when the user's
+name is missing, which neither scenario reaches.
+
+### What the runs showed — block 6.3.8
+
+| Decision | Observed in the final runs |
+| --- | --- |
+| F93 | The name asked in the opening, with its reason; after the dodge, asked again politely at every turn, never proposed (v4), the "not now" exit offered; "Jay" accepted |
+| F92, F97 | `user_availability` holds the review window (`noname`: `14:00-17:00`, not the teaching hours `07:00-12:00`); days in `additional_context` |
+| F94 | English opening with the sentence on the user's language; French from the first reply ("Je continue donc en français"); `language` `fr` |
+| F95 | The limits stated when tools, publishing, payments or URSSAF come up, and the wish kept ("I've noted the wish") |
+| F96 | The three questions one per turn, in the interview's language, the sentence before the third; `closing-no`'s "Not yet" met the third question: the request collected, the recap updated, the sentence repeated, the third question asked again; in `fr`, an ambiguous "Non" to the third question clarified, with the interview left open as an option |
+| F102 | Domains only, never a number of agents or an agent's name |
+| F103 | No figure volunteered; asked "passer en société ?", a brief general answer listing what the choice depends on, no figure, an accountant, the CCI and URSSAF named (both `fr` runs) |
+| F104 | No bold, no heading, no emoji in any run; lists numbered in English, dash-led in one French run, paragraphs in the other |
+| F113 | Assumptions stated and corrected by later answers ("ces précisions remplacent mon hypothèse") |
+| H12 | Facts as the user stated them; suggestions not recorded as facts |
+
+Observed and left as they are: in `alex` 1 the v0.1 limits were repeated five times,
+twice only once the scenarios answered the Generator's questions; the `noname` name
+was asked about nine times, as the prompt requires facing a user who never answers;
+the second closing question of `closing-no` gave example domains, which a real user
+could follow (a suggestion becomes a fact only if the user takes it up, H12).
+
+### Decisions — block 6.3.8 (2026-12-09)
+
+- **F112 — the scenario turns** (recommended, approved). The `alex` turns, written for
+  the first prompt, answered neither what the user keeps nor when they can review, both
+  asked by the 6.3.6 prompt. Added to existing turns, so that the comparison with run 1
+  holds: `alex` turn 3 "I'll keep the design work and the client meetings myself.",
+  turn 4 "That's also when I can answer questions and review work."; `fr` turn 4
+  rewritten "Je peux répondre aux questions et relire le travail du lundi au jeudi, de
+  9h à 17h. …". `closing-no` shares the `alex` turns; `noname` already answered both.
+- **F113 — a question left unanswered, A** (recommended, approved). Added to "How to
+  lead the conversation": "If a question stays unanswered after you have asked it
+  twice, and what the user has said makes one answer likely, state that answer as your
+  assumption, tell them they can correct it at any time, and treat the item as
+  collected: a third time tires the user more than an assumption they can see and
+  correct." Rejected: fixing the scenarios only (a real user who skips a question would
+  get it five times). Prompt version 3.
+- **F114 — dash-led lines, B** (recommended, approved): information, not a failure.
+  A dash-led line reads as written in plain text, while bold and headings do not; the
+  English lists were numbered and passed. Same reasoning as the emoji (Q2b of 6.3.7).
+  Rejected: banning lists in the prompt, leaving a correct run to fail. The automatic
+  F104 checks are now bold and headings only.
+- **The second `fr` run**, asked by the user after the F114 change: the change itself
+  was proven free of charge by replaying the real messages of `fr` 1 through the new
+  report (12 / 12, the 9 dash lines reported as information); the paid run gave a
+  second sample of the model, the same behavior on every reading point.
+- **F115 — a proposed name** (recommended, approved). The sentence on the name became:
+  "Never assume the user's name, and never propose one for them to accept: only a name
+  the user writes themselves counts, since the team will call them by it. Ask for it
+  until they give it." Prompt version 4.
+
+### Corrections to the presentation — block 6.3.8
+
+- **When to apply F114.** First proposed after the last run, "not to change the tool
+  during the measurement"; wrong reason, stated before the change: the report does not
+  change what the model receives. Applied at once.
+- **The context.** A `/clear` was recommended at an estimated 55 % of context; the user
+  read 42 % and asked to go on run by run.
+
+### Sizes and tests — block 6.3.8
+
+| File | Lines |
+| --- | --- |
+| `prompts/generator/interview.md` | 107 → 112 → 113 |
+| `scripts/_interview_scenarios.py` | 332 → 335 |
+| `scripts/smoke_generator_interview.py` | 328 → 349 |
+
+Tests 905, unchanged. The smoke changes were checked with the offline driver (13 cases,
+each with exactly one check fewer after F114) and `mypy --strict`; the prompt changes
+by the paid runs.
+
+### Findings — block 6.3.8
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F112 | `scripts/_interview_scenarios.py` (`alex`, `fr` turns) | Test data | 🟢 | Scripted turns written for the first prompt did not answer two questions the new prompt asks, so `alex` never concluded → answer them inside the existing turns (fixed, `a009bfc`) | 6.3.8 |
+| F113 | `interview.md`, "How to lead the conversation" | Prompt gap | 🟢 | No rule for a question left unanswered: the Generator asked the same two questions five times → state a likely answer as a correctable assumption after two asks (fixed, `47e761c`) | 6.3.8 |
+| F114 | `scripts/smoke_generator_interview.py` (`_format_checks`) | Check design | 🟢 | Dash-led lines failed a run although they read well in plain text, while numbered lists passed → report them as information (fixed, `98b01ca`) | 6.3.8 |
+| F115 | `interview.md`, "How to lead the conversation" | Prompt gap | 🟠 | The Generator proposed a name from the business name and took an unrelated "yes" as accepting it; one more "yes" would have built the team under a name the user never chose → forbid proposing a name (fixed, `5d10aec`) | 6.3.8 |
+
+Next number: F116.
+
+### Routed — block 6.3.8
+
+- 7.3: the extraction records tasks in the user's words ("Handle URSSAF declarations")
+  while the Generator told the user the team only prepares them; org generation has to
+  turn such tasks into what v0.1 agents can do.
+
+### End of 6.3 (2026-12-09)
+
+Every finding routed to 6.3 is fixed or decided: F79, F82, F83, F87–F89, F91–F97,
+F99–F104 and the implications of D1, D2, D3, D5, D6, D7, plus F105, F107–F115 found
+during 6.3 (F106 routed to 10.1 and 10.2). Next: 6.4, docstrings and comments on the
+final code, with the size review of `interview.py`.
