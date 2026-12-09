@@ -358,6 +358,35 @@ async def test_a_generator_turn_stores_its_text_and_its_state(
 # --- reply() ---
 
 
+async def test_stored_messages_hold_their_recipient_and_time(
+    interview: GeneratorInterview,
+    async_session: AsyncSession,
+) -> None:
+    """Each message is addressed to the other party, starts no thread and is dated
+    when written; the conversation keeps its start time."""
+    before = datetime.now(UTC)
+    await interview.start()
+    (row,) = await _committed(async_session, ConversationTable)
+    started_at = conversation_from_table(row).started_at
+    await interview.reply("Hi, I am Alex.")
+    after = datetime.now(UTC)
+
+    (row,) = await _committed(async_session, ConversationTable)
+    conversation = conversation_from_table(row)
+    rows = {
+        r.id: message_from_table(r)
+        for r in await _committed(async_session, MessageTable)
+    }
+    stored = [rows[i] for i in conversation.message_ids]
+    assert [(m.from_agent, m.to_agent) for m in stored] == [
+        ("user", "generator"),
+        ("generator", "user"),
+    ] * 2
+    assert all(m.parent_message_id is None for m in stored)
+    assert all(before <= m.created_at <= after for m in stored)
+    assert conversation.started_at == started_at
+
+
 async def test_reply_before_start_raises_without_an_llm_call(
     interview: GeneratorInterview,
     mock_client: MagicMock,
@@ -857,6 +886,7 @@ async def test_resume_loads_the_messages_in_one_query(
         s for s in statements if s.startswith("SELECT") and "FROM messages" in s
     ]
     assert len(message_reads) == 1
+    assert message_reads[0].endswith("WHERE messages.id IN (?, ?, ?, ?)")
 
 
 async def test_resume_of_an_open_interview_while_another_is_complete(
