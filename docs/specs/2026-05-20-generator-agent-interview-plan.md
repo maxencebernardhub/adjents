@@ -2,6 +2,8 @@
 
 > Spec: `docs/specs/2026-05-20-generator-agent-interview.md`
 > Date: 2026-05-21 | Branch: `feat/generator-agent-interview`
+> Status: Implemented; partly superseded by step 6 (2026-12-09).
+> Superseded items: see "Superseded items verified" in `docs/reviews/2026-12-09-interview-spec-review.md`.
 
 ## Context
 
