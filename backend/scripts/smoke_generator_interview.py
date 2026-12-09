@@ -111,11 +111,13 @@ def _check_expectation(context: BusinessContext, expect: Expect) -> Check:
 
 
 def _format_checks(replies: list[Reply]) -> list[Check]:
-    """F104: the chat window shows the text as written, markdown symbols included."""
+    """F104: the chat window shows the text as written, markdown symbols included.
+
+    Only the symbols that read badly as plain text fail a check: bold and headings.
+    """
     rules = (
         ("no bold (**) in any reply", lambda line: "**" in line),
         ("no line starting with #", lambda line: line.lstrip().startswith("#")),
-        ("no line starting with -", lambda line: line.lstrip().startswith("-")),
     )
     checks = []
     for name, breaks in rules:
@@ -136,6 +138,20 @@ def _emoji_count(replies: list[Reply]) -> int:
         for char in r.turn.message
         if 0x1F000 <= ord(char) <= 0x1FAFF or 0x2600 <= ord(char) <= 0x27BF
     )
+
+
+def _dash_lines(replies: list[Reply]) -> str:
+    """Lines starting with "-": a plain-text list reads as written, so information
+    only, never a failure. Returns their number and the replies holding them."""
+    counts = {
+        r.label: sum(
+            line.lstrip().startswith("-") for line in r.turn.message.splitlines()
+        )
+        for r in replies
+    }
+    labels = [label for label, count in counts.items() if count]
+    where = f" ({', '.join(labels)})" if labels else ""
+    return f"{sum(counts.values())}{where}"
 
 
 def _turn_checks(
@@ -225,7 +241,7 @@ async def _play(
     return replies, concluded_on, conversation_id
 
 
-def _report(scenario: Scenario, checks: list[Check], emoji: int) -> bool:
+def _report(scenario: Scenario, checks: list[Check], info: list[str]) -> bool:
     print()
     _hr("═")
     print(f"  Checks — scenario {scenario.name}")
@@ -235,7 +251,8 @@ def _report(scenario: Scenario, checks: list[Check], emoji: int) -> bool:
         print(f"  {status}  {check.name}")
         if check.detail:
             print(f"        {check.detail}")
-    print(f"  INFO  emoji in the Generator's replies: {emoji}")
+    for line in info:
+        print(f"  INFO  {line}")
     print("\n  To read in the transcript above:")
     for item in scenario.read_by_a_human:
         print(f"  - {item}")
@@ -320,7 +337,11 @@ async def run() -> None:
         checks.append(Check("a BusinessContext exists", False, "none stored"))
 
     await engine.dispose()
-    if not _report(scenario, checks, _emoji_count(replies)):
+    info = [
+        f"emoji in the Generator's replies: {_emoji_count(replies)}",
+        f"lines starting with - (plain-text lists): {_dash_lines(replies)}",
+    ]
+    if not _report(scenario, checks, info):
         sys.exit(1)
 
 
