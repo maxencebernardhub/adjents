@@ -1957,3 +1957,147 @@ Every finding routed to 6.3 is fixed or decided: F79, F82, F83, F87–F89, F91�
 F99–F104 and the implications of D1, D2, D3, D5, D6, D7, plus F105, F107–F115 found
 during 6.3 (F106 routed to 10.1 and 10.2). Next: 6.4, docstrings and comments on the
 final code, with the size review of `interview.py`.
+
+---
+
+## 6.4 — Docstrings and comments (2026-12-09)
+
+Step 6.4: docstrings and comments on the final code of step 6, with no behavior
+change, as in 4.4. Every module the step touched was read again; every factual
+sentence was checked against the code (grep, reading, probes run with the installed
+libraries); each block's text was built in the session scratchpad, linted, and
+proposed in full before being written. After each block: lint, typecheck and the 905
+tests (`make`), and a comparison of each file's syntax tree, docstrings removed,
+before and after: identical in every file, so only text changed.
+
+### Blocks — step 6.4
+
+| Block | Commit | Files | Change |
+| --- | --- | --- | --- |
+| 6.4.1 | `c6a4730` | `generator/interview.py` | Module docstring (purpose, place in the flow, prompts, entry points, ADRs); `GeneratorInterview` (lifecycle, storage, the caller's session, `Args:`); `start()`, `reply()`, `resume()` with `Args:`, `Returns:`, `Raises:`; the 8 private helpers; a comment on `_GENERATOR_ID`; the replay comment made exact |
+| 6.4.2 | `f2278d1` | `llm/errors.py`, `llm/retry.py`, `prompts/loader.py`, `messaging/models.py`, ARCHITECTURE §1, §3, §9 | F116, F117, F118; the retry helper's current caller named. `generator/models.py`, `db/engine.py`, `db/tables.py`, `db/convert/generator.py`, `org_generation.py` read again: exact |
+| 6.4.3 | `4e86608` | the tests of the interview, the retry helper and the generator models | Module docstrings (what is tested, the idioms); helpers and fixtures documented; three docstrings corrected (a wrapping the interview no longer does, a decision id, a reference to removed code) and one completed |
+| 6.4.4 | `ee9c359` | both interview smoke scripts | `alex` described as it is since F112; `output_correction.md` among the key files; a finding number removed from a docstring; five functions documented; the role-play spec named in full |
+
+The four other test files touched by step 6 (`test_db_engine.py`, `test_db_tables.py`,
+`test_db_convert_generator.py`, `test_generator_org_generation.py`) were read again:
+their step 6 parts are exact.
+
+### Probes — step 6.4
+
+Mocked client, real prompts, in-memory database built by the production factories.
+
+| # | Question | Result |
+| --- | --- | --- |
+| a | A second `start()` on the same instance | A second conversation stored with its 2 messages, 4 messages in memory; the next `reply()` sends 5 turns, both conversations replayed (F119) |
+| b | `start()` after `resume()` | Same: the resumed messages stay in memory (F119) |
+| c | A row the caller left pending in the interview's session | Committed with the next turn; discarded by the rollback of a failed turn |
+| d | `resume()` with a malformed message row (`created_at`, `metadata_json`) | `ValueError` (`JSONDecodeError` for the JSON) after the conversation and the completion are set; the next `reply()` is accepted and sends one turn (F120) |
+
+### Q&A — step 6.4
+
+**Q1 — Is the aim of 6.4 the one of 4.4, docstrings and comments clear and complete
+enough for the code to be maintained?** Yes. 4.4 gave every module read in the
+walkthrough a module docstring by the convention, class docstrings, full Google
+docstrings on the API and comments reviewed for their reason; every sentence checked,
+facts not judgments, no finding number. Its one reservation (`db/convert.py`, module
+docstring only, to stay below 500 lines before its split) does not apply here. Hence
+docstrings on the private helpers that carry a rule too, and, in 6.4.4, on the
+scripts' non-trivial functions.
+
+**Q2 — Beyond `interview.py`, are there other files to update in 6.4?** Yes, in the
+later blocks (6.4.2–6.4.5) as planned. Checking again for the answer (grep of the
+interview and of the prompt names in `docs/` and the READMEs) found two more
+incomplete lists of prompts in ARCHITECTURE (§1 tree, §9 table), grouped under F117.
+
+### Decisions — step 6.4 (2026-12-09)
+
+Each recommendation was approved as proposed.
+
+- **Plan**: blocks 6.4.1 (`interview.py`), 6.4.2 (models, `llm/`, `db/`), 6.4.3
+  (tests), 6.4.4 (scripts), 6.4.5 (records); one commit per block. Departure stated:
+  the size decision came before writing 6.4.1, on the drafted text, not after it.
+- **Q1 — sentences step 6 made false outside the planned files, A**: corrected in
+  6.4.2 (F117, F118) with F116. Rejected: routing them to the 6.5 review, or to the
+  interlude.
+- **Q2 — F119 and F120 in the docstrings, A**: the docstrings state the contract
+  ("`start()` is called once, on a new instance"; `ValueError` on a malformed row) and
+  both defects are fixed in 6.5. Same reasoning as `render()` in 4.4: no known defect
+  written into a docstring. Rejected: describing the current behavior, fixing now (a
+  behavior change in a documentation step).
+- **Q3 — the size of `interview.py`, A**: one module at 457 lines. It still holds one
+  responsibility, the interview and its persistence; 300 is a review trigger, and
+  docstrings are never cut to fit. Rejected: the errors in their own module (cosmetic,
+  as in 6.3.0 S), shorter docstrings. Moving the errors out comes first when the
+  onboarding route makes the file grow (Technical debt, FastAPI app).
+- **F117 extended**: the §1 and §9 omissions join the loader's under one finding.
+- **Q4 — the scripts, B**: the false sentences, the finding number in a docstring, and
+  docstrings for the non-trivial functions. The finding numbers of the reading lists
+  stay: they are output printed for the reader of a paid run, to find the decision to
+  check in this walkthrough. Rejected: the false sentences only, deferring to 8.6.
+
+### Corrections to the presentation — step 6.4
+
+- **The size of `interview.py`.** Estimated ≈ 360 lines after 6.4 (6.3.5), then
+  ≈ 400–430 at the plan; the drafted text gave 457 (docstrings 34 → 170 lines). The
+  count was made on the draft, before writing, and Q3 was decided on it. The 168
+  docstring lines announced at the 6.4.1 commit were counted before the draft's last
+  two lines.
+- **The first scan missed two lists.** The prompt lists of ARCHITECTURE §1 and §9 were
+  found only after the user asked whether other files needed updating.
+- **Sentences corrected in the drafts, before they were proposed**: "the instance's
+  memory changes only after a successful commit" (false: a refused closing write marks
+  the instance complete) became "follows what is stored"; "nothing is set on the
+  instance when an error is raised" (`resume()`, false: F120) was dropped; "in no
+  thread" became "no parent message" (`parent_message_id` is None for a thread start,
+  not for no thread); in `errors.py`, "They propagate" became "These errors
+  propagate", so that the subject is not read as `LLMOutputValidationError`; in the
+  interview tests, "one transaction per turn", which no test proves directly, became
+  "nothing stored when a call fails", and "each test asserts" became "the tests
+  assert".
+
+### Sizes and tests — step 6.4
+
+| File | Lines |
+| --- | --- |
+| `generator/interview.py` | 319 → 457 |
+| `llm/errors.py` | 147 → 148 |
+| `llm/retry.py` | 98 → 99 |
+| `prompts/loader.py` | 172 → 173 |
+| `messaging/models.py` | 71 → 72 |
+| `docs/ARCHITECTURE.md` | 1,386 → 1,389 |
+| `tests/test_generator_interview.py` | 1,118 → 1,154 |
+| `tests/test_llm_retry.py` | 213 → 225 |
+| `tests/test_models_generator.py` | 320 → 337 |
+| `scripts/smoke_generator_interview.py` | 349 → 356 |
+| `scripts/_interview_scenarios.py` | 335 → 337 |
+
+Tests 905, unchanged; no red, no mutation (text only). `mypy --strict` of both scripts
+clean (`MYPYPATH=scripts`); markdownlint clean on ARCHITECTURE.
+
+### Findings — step 6.4
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F116 | `llm/errors.py:5-8` | Docs drift | 🟢 | The module docstring said every retry loop calls the client outside its `try`; `retry.py` calls it inside a `try` that catches `LLMOutputValidationError` only → describe both kinds of retry (fixed, `f2278d1`) | 6.4 |
+| F117 | `prompts/loader.py:13-16`; ARCHITECTURE §1, §9 | Docs drift | 🟢 | The lists of `generator/` prompts omitted `output_correction` (loader, §1 tree) and the extraction prompt (§9 table, already missing on `main`) → complete them (fixed, `f2278d1`) | 6.4 |
+| F118 | `messaging/models.py` (`Message.metadata`); ARCHITECTURE §3 | Docs drift | 🟢 | `metadata` was described as routing and tracing data, while the interview keeps a turn's state there (D4) → say so (fixed, `f2278d1`) | 6.4 |
+| F119 | `generator/interview.py:177` (`start()`) | Latent bug | 🟢 | A second `start()` on a started or resumed instance stores a new conversation while memory keeps the earlier messages: the next turn replays both, and an extraction would read both (probes a, b) → refuse a second `start()`, or start from an empty state; no caller does it today | 6.5 |
+| F120 | `generator/interview.py:306-311` (`resume()`) | Latent bug | 🟢 | A malformed message row raises `ValueError` after the conversation and the completion are set on the instance: it looks resumed with an empty history and `reply()` sends one turn (probe d) → set the instance's state only once every row is converted | 6.5 |
+
+Next number: F121.
+
+### Routed — step 6.4
+
+- 6.5: F119, F120, with F110.
+- 7.4: the module docstring of `test_generator_org_generation.py` names the parts of an
+  earlier plan ("T1: validation + T3: integration").
+- 8.7: the `# D3:` comment of `generator/team_setup.py:696` holds a decision id.
+- Technical debt (FastAPI app, with the onboarding route): move the interview's errors
+  to their own module before the route makes `interview.py` (457 lines, 500 the hard
+  limit) grow.
+
+### End of 6.4 (2026-12-09)
+
+Every module touched by step 6 is documented or read again; F116–F118 fixed, F119 and
+F120 routed to 6.5. Next: 6.5, spec review then code review.
