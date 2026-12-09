@@ -91,10 +91,12 @@ class GeneratorInterview:
 
     The interview commits the session it is given after each turn and rolls it back
     when a write fails: changes the caller left pending in that session are
-    committed or discarded with the turn. A missing or malformed `generator/`
-    prompt raises the error of `PromptLoader.get()` at the first call reading it;
-    `start()` raises `ValueError` when its `kickoff_message` is missing, blank or not
-    text.
+    committed or discarded with the turn. A cancellation during a turn's write rolls
+    it back too; if it arrives once the `COMMIT` has completed, the turn is stored
+    but not in memory: drop the instance and `resume()`. A missing or malformed
+    `generator/` prompt raises the error of `PromptLoader.get()` at the first call
+    reading it; `start()` raises `ValueError` when its `kickoff_message` is missing,
+    blank or not text.
 
     Args:
         client: LLM client of the turns and the extraction.
@@ -338,9 +340,9 @@ class GeneratorInterview:
 
         `base` is the conversation before this write; the stored conversation lists
         `messages` after its ids. After the commit the instance holds the new
-        state. After a failure the session is rolled back and the memory is
-        unchanged, except that an `InterviewCompletedError` marks the interview
-        complete.
+        state. After a failure, a cancellation included, the session is rolled back
+        and the memory is unchanged, except that an `InterviewCompletedError` marks
+        the interview complete.
 
         Raises:
             InterviewCompletedError: The write carried a business context and one
@@ -371,6 +373,11 @@ class GeneratorInterview:
             ):
                 self._completed = True
                 raise InterviewCompletedError(conversation_id=conversation.id) from exc
+            raise
+        except BaseException:
+            # A cancellation during the write: rolled back too, or the next commit
+            # of this session would store the cancelled turn's rows.
+            await self._session.rollback()
             raise
         # Memory follows the database: updated only once the commit succeeded.
         self._conversation = conversation

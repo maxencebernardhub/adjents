@@ -29,6 +29,7 @@ Idioms:
   `commit()`.
 """
 
+import asyncio
 import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -1178,6 +1179,43 @@ async def test_closing_reply_after_another_instance_concluded_raises_completed(
         await second.reply("One more thing.")
     assert mock_client.complete_structured.await_count == 5
     assert len(await _committed(async_session, BusinessContextTable)) == 1
+    (row,) = await _committed(async_session, ConversationTable)
+    assert len(conversation_from_table(row).message_ids) == 4
+
+
+async def test_reply_cancelled_during_its_commit_stores_nothing(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancellation in `commit()` is rolled back: the next turn, which commits the
+    session, stores none of the cancelled turn's rows."""
+    first = _turn("Q1?")
+    mock_client.complete_structured.side_effect = [first, _turn("Q2?"), _turn("Q2?")]
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+    entered = asyncio.Event()
+
+    async def blocked_commit() -> None:
+        entered.set()
+        await asyncio.Event().wait()  # never set: only the cancellation ends it
+
+    monkeypatch.setattr(async_session, "commit", blocked_commit)
+    task = asyncio.create_task(iv.reply("Evenings, weekdays only."))
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    monkeypatch.undo()
+    await iv.reply("Evenings, weekdays only.")
+    assert mock_client.complete_structured.await_args.args[0] == [
+        {"role": "user", "content": _KICKOFF},
+        _replayed(first),
+        {"role": "user", "content": "Evenings, weekdays only."},
+    ]
+    assert len(await _committed(async_session, MessageTable)) == 4
     (row,) = await _committed(async_session, ConversationTable)
     assert len(conversation_from_table(row).message_ids) == 4
 
