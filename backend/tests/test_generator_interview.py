@@ -226,6 +226,28 @@ async def test_start_sends_the_kickoff_with_the_interview_prompt(
     )
 
 
+async def test_start_takes_the_kickoff_from_the_prompt(
+    loader: PromptLoader,
+    tmp_path: Path,
+    mock_client: MagicMock,
+    async_session: AsyncSession,
+) -> None:
+    """The kickoff is the prompt's `kickoff_message`, sent and stored as written."""
+    # The loader reads a prompt at its first `get()`: rewriting the file first works.
+    (tmp_path / "prompts" / "generator" / "interview.md").write_text(
+        f'---\nversion: 1\nkickoff_message: "Bonjour."\n---\n{_INTERVIEW_SYSTEM}'
+    )
+
+    await GeneratorInterview(mock_client, loader, async_session).start()
+
+    mock_client.complete_structured.assert_awaited_once_with(
+        [{"role": "user", "content": "Bonjour."}], **_TURN_KWARGS
+    )
+    rows = await _committed(async_session, MessageTable)
+    kickoffs = [message_from_table(r).content for r in rows if r.from_agent == "user"]
+    assert kickoffs == ["Bonjour."]
+
+
 async def test_start_creates_conversation_in_db(
     interview: GeneratorInterview,
     async_session: AsyncSession,
