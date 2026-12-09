@@ -188,7 +188,7 @@ tests).
 
 - **F110**: a blank `kickoff_message` (`""`, spaces) is accepted today; the fix
   requires a non-blank string, not only the key. The `loader` fixture of the
-  interview tests must write the key (`"Hello."` appears 11 times in that module), and
+  interview tests must write the key (`"Hello."` appears 10 times in that module), and
   new tests cover a missing key and a blank value.
 - **F119**: the guard tests `_conversation is not None`, which is set only after the
   commit, so `start()` can still run after a failed first commit
@@ -219,7 +219,9 @@ tests).
 
 ## Outcome
 
-Decided on 2026-12-09: F128, F129, F131 (with F120 and F124), F134, F136, F137
-(`Raises:` line) fixed in step 6.5.3; F130 routed to step 10.2; F132, F133 to the F30
-Technical debt entry; F135 to a new Technical debt entry (v0.2, real-world
-execution); F137's empty text to Technical debt (FastAPI app, onboarding route).
+Done in step 6.5.3: F128 (`a164677`), F129 (`64b6780`), F131 with F124 (`6f358d5`),
+F134 (`eb506b6`), F136 (`b6cd71c`), F137's `Raises:` line (`cff16b3`); the points for
+F110, F119, F120 and F124 integrated into their fixes (`56124d3`, `daac218`,
+`f1328a9`, `6f358d5`). Routed: F130 to step 10.2; F132 and F133 to the F30 Technical
+debt entry; F135 to a new Technical debt entry (v0.2, real-world execution); F137's
+empty text to Technical debt (FastAPI app, onboarding route).

@@ -2101,3 +2101,173 @@ Next number: F121.
 
 Every module touched by step 6 is documented or read again; F116–F118 fixed, F119 and
 F120 routed to 6.5. Next: 6.5, spec review then code review.
+
+---
+
+## 6.5 — Reviews and fixes (2026-12-09)
+
+Step 6.5: a spec review (6.5.1), a code review (6.5.2), then the fixes (6.5.3), as in
+4.5–4.7 and step 5's blocks 6a and 6b. Reports:
+
+- `docs/reviews/2026-12-09-interview-spec-review.md`;
+- `docs/reviews/2026-12-09-interview-code-review.md`.
+
+### Method — step 6.5
+
+- `spec-reviewer`, then `code-reviewer`, each run once, read-only, with a prompt
+  validated by the user before the run: the sources, the precedence of the step 6
+  decisions over the Brief and the plan, the findings already known (F79–F120, then
+  F121–F127 for the code review), the decisions not to re-argue, proof required for
+  every finding, the report format. Probes in the session scratchpad.
+- Every finding then verified in the main session before any decision: code read,
+  its own probes (cancellation, unknown key, stored metadata), its own mutants run on
+  the full suite with the step's harness (a control mutant caught by 4 tests). None
+  refuted; F137 confirmed in part (the API's answer to an empty user text was not
+  checked).
+- Numbering continues from 6.4: spec review N1–N7 → F121–F127, code review C1–C10 →
+  F128–F137.
+- Fixes in TDD, one commit per fix (one for the three text fixes): the red shown
+  first, then the code, then mutants (each killed, the file restored identical);
+  text-only changes proved by comparing syntax trees without docstrings.
+
+### Findings — step 6.5
+
+Lines as of the reviews (`907ca71`).
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F121 | `docs/ARCHITECTURE.md:1199`; `generator/interview.py:322, 439` | Docs drift | 🟢 | §9 said `generator/output_correction` is loaded when output is invalid; every turn and the extraction read it → fix the row (fixed, `cff16b3`) | 6.5 |
+| F122 | `prompts/generator/extract_business_context.md:14-16`; `interview.md:57-60` | Prompt consistency | 🟢 | An assumption the interview states after two unanswered asks, left uncorrected, was neither "stated" nor "agreed to" for the extraction (a nullable field could flip to `null`) → one sentence in the extraction prompt (fixed, `cf74c11`); a scenario → 10.1 | 6.5, 10.1 |
+| F123 | `generator/models.py:153-158`; `scripts/_interview_scenarios.py:25` | Brief edge case | 🟢 | A domain the user keeps is excluded from `domains_to_staff` only implicitly; no smoke check of an absence → a check of the scenario eval | 10.1 |
+| F124 | `generator/interview.py:237-238` | Test gap | 🟢 | The `ValidationError` of a stored turn no longer valid had no test, and fired at every `reply()` → validate the stored turns at `resume()` (fixed, `6f358d5`) | 6.5 |
+| F125 | `tests/test_generator_interview.py:344` | Test gap | 🟢 | Only one interview error message was asserted → a test file of the errors' messages (fixed, `ffba957`) | 6.5 |
+| F126 | `llm/retry.py:21-22`, `llm/errors.py:26-27`, `generator/models.py:31-32` | Docs (references) | 🟢 | "Related ADRs" omitted the 2026-12-08 amendment of ADR 0012 → complete (fixed, `cff16b3`) | 6.5 |
+| F127 | `tests/test_generator_interview.py:895-918` | Test gap | 🟢 | No test told the completion read from the `business_contexts` row from the last turn's flag (mutant survived) → a test deleting the row (fixed, `a5dcce0`) | 6.5 |
+| F128 | `generator/interview.py:401` | Correctness | 🟠 | `except Exception` misses `CancelledError`: a cancelled write stayed in the transaction and the next turn committed it, a business context included → roll back any `BaseException` (fixed, `a164677`) | 6.5 |
+| F129 | `generator/interview.py:417-424` | Test gap | 🟠 | The conversation filter of `_context_exists()` was untested (mutant survived) → a test with two conversations (fixed, `64b6780`) | 6.5 |
+| F130 | `llm/errors.py:129-131`; `anthropic_client.py:200`; `llm/retry.py:94-99` | Security (data) | 🟢 | With `extra="forbid"`, an unknown key written by the model reaches the error message and the WARNING log; unreachable with Anthropic → a placeholder in the message and the log | 10.2 |
+| F131 | `generator/interview.py:336` | Robustness | 🟢 | A `message` key in a stored turn's `metadata` overrode the stored text in the replay → the stored text wins (fixed, `6f358d5`); other shapes no writer produces are accepted | 6.5 |
+| F132 | `generator/interview.py:386-400` | Correctness (F30) | 🟢 | Another instance's ordinary turn rewrites `message_ids` without a closing exchange; a paid turn is accepted on a completed interview → with F30 | Technical debt |
+| F133 | `generator/interview.py:212-268` | Concurrency | 🟢 | No guard against two `reply()` calls in flight → a guard per conversation, with F30 | Technical debt |
+| F134 | `tests/test_generator_interview.py` | Test gap | 🟢 | `to_agent`, `created_at`, `started_at` and the `IN` filter of `resume()` were never asserted (5 mutants survived) → assert them (fixed, `eb506b6`) | 6.5 |
+| F135 | `generator/interview.py:449-457` | Security (prompt injection) | 🟢 | A user message can forge `Agent:` blocks in the extraction transcript; low risk in v0.1 → speaker boundaries, a confirmed autonomy setting, the path to the org generation prompt | Technical debt (v0.2) |
+| F136 | `scripts/_interview_scenarios.py:42`; `scripts/smoke_generator_interview.py:107` | Smoke script | 🟢 | Item keys checked only after the paid calls; `not_empty` passed `[""]` → `tuple[MandatoryItem, ...]`, the rule on each item (fixed, `b6cd71c`) | 6.5 |
+| F137 | `generator/interview.py:188-192, 228-239` | Docs / input | 🟢 | The SDK's transport errors were missing from `Raises:` (fixed, `cff16b3`); `reply()` accepts an empty text → the onboarding route's input validation | 6.5, Technical debt |
+
+Next number: F138.
+
+### Decisions — step 6.5 (2026-12-09)
+
+Each recommendation was approved as proposed.
+
+- **Plan**: 6.5.1 spec review, 6.5.2 code review, 6.5.3 fixes, 6.5.4 records. The fix
+  order put the cases that change the `loader` fixture or the instance's life cycle
+  first (F110, F119, F120), then the content (F124, F131), then tests, script and texts.
+- **F121, A**: fix the §9 row. Rejected: loading the correction only after a failure (a
+  missing file would surface after a paid call).
+- **F122, A**: one sentence in the extraction prompt (an uncorrected assumption counts
+  as agreed to), version 3; the scenario → 10.1. Rejected: asking the user to confirm
+  (a third ask, against F113), routing or accepting.
+- **F123, B**: routed to 10.1. Rejected: a smoke rule no run exercises before step 10, a
+  new field description without an observed defect.
+- **F124–F127, F129, F134**: fixed with tests.
+- **F128, A**: an `except BaseException` branch rolls back and re-raises; the residual
+  case (a `COMMIT` completed before the cancellation arrives) is documented. Rejected:
+  documenting only, routing to the onboarding route.
+- **F130, B**: routed to 10.2, with the clients that make it reachable.
+- **F131, B**: stored turns validated at `resume()`, the stored text wins. Rejected: a
+  full shape check (code for shapes no writer produces), the merge order alone.
+- **F132**: added to the F30 entry. **F133, B**: routed with F30 (a route creating one
+  instance per request would bypass an instance lock). **F135**: a new Technical debt
+  entry (v0.2).
+- **F136, A**: fixed now. Rejected: routing to 8.6.
+- **F137, B**: the `Raises:` line now; the empty text is refused by the onboarding
+  route. Rejected: a `ValueError` in `reply()`.
+- **The interview errors moved to `generator/interview_errors.py`, A** (`0761ee3`): the
+  planned fixes would have taken `interview.py` (465 lines) past the 500-line limit.
+  This brings forward the move 6.4 Q3 had routed to the FastAPI app. Rejected: splitting
+  when the limit is reached (a commit doing two things), shorter docstrings.
+- **F119, A**: `InterviewAlreadyStartedError` on a second `start()` or `resume()`, the
+  guard on `_conversation`. Rejected: resetting the state in `start()` (a field added
+  later and forgotten would bring the defect back), refusing `start()` only.
+- **F124, A**: a stored turn no longer valid raises Pydantic's `ValidationError` at
+  `resume()`, like a malformed row. Rejected: widening `ConversationCorruptedError`
+  (changes its meaning), a new error class.
+- **One documentation commit** for F121, F126 and F137's `Raises:` line.
+- **The specs' header note** (6.4 Q1, A; `a26b067`): the Brief's status line updated and
+  a pointer to the spec review's "Superseded items verified" table, in the Brief and the
+  plan; no annotation item by item. The model for steps 7.5 and 8.x.
+- **A Technical debt entry that is resolved** is removed, and its removal recorded in
+  the Decisions log (until the interlude's register gives each entry a status).
+
+### Fixes — step 6.5
+
+| Commit | Finding | Red | Mutants killed | Tests |
+| --- | --- | --- | --- | --: |
+| `56124d3` | F110: `kickoff_message` required, non-blank text | 4 cases, "DID NOT RAISE ValueError" | default restored, `isinstance` removed, `strip()` removed | 909 |
+| `0761ee3` | Errors moved to `interview_errors.py` | — (syntax trees identical) | — | 909 |
+| `ffba957` | F125: the errors' messages | green at once | one per message (4) | 913 |
+| `daac218` | F119: `InterviewAlreadyStartedError` | `ImportError`, then 3 "DID NOT RAISE" | each guard removed, guard after the first query, guard on a flag | 917 |
+| `f1328a9` | F120: state set once every row is loaded | 2 tests | `_conversation` early, `_completed` early, `_conversation` before the missing-ids check | 919 |
+| `6f358d5` | F124, F131: turns validated at `resume()`, stored text first | 2 tests | loop removed, merge order restored, validation on user messages | 921 |
+| `a164677` | F128: rollback on cancellation | `assert 6 == 4` | branch removed, branch without rollback | 922 |
+| `64b6780` | F129: completion per conversation | green at once | `where` removed | 923 |
+| `eb506b6` | F134: recipient, time, start time, `IN` filter | green at once | the 5 surviving mutants | 924 |
+| `b6cd71c` | F136: smoke item keys, `not_empty` | probes: mypy accepted `"identiy"`, `[""]` passed | — (no unit test for scripts) | 924 |
+| `cff16b3` | F121, F126, F137 (`Raises:`) | — (syntax trees identical) | — | 924 |
+| `cf74c11` | F122: extraction prompt version 3 | — (prompt-level, no paid run) | — | 924 |
+| `a26b067` | Specs' header note | — | — | 924 |
+| `a5dcce0` | F127: completion read from the context row | green at once | completion read from the last turn's flag | 925 |
+
+With the two review reports (`907ca71`, `b355a64`), 16 commits.
+
+### Corrections to the presentation — step 6.5
+
+- **F127 left out of the fix order.** Decided with F124–F126, it was missing from the
+  6.5.3 order proposed to the user; found while checking every finding before the
+  records, then fixed (`a5dcce0`).
+- **"11 times"**: the code review report said `"Hello."` appears 11 times in the
+  interview tests; it appeared 10 times. The `grep` pattern's `.` matched `"Hello?"`
+  too. Corrected in the report.
+- **Drafts corrected after validation, before the commit**: F110's docstrings said
+  "non-blank" while the `42` case is not blank (now "missing, blank or not text");
+  F120's "after an error, the instance is still not started" was false for
+  `InterviewAlreadyStartedError` (now "an error leaves the instance as it was").
+- **Plans**: F124's plan said its first test would kill the "validation on user
+  messages" mutant; with that mutant `resume()` still raises, and the existing resume
+  tests kill it. F125's count was announced as 912; it was 913.
+- **The reviews' own statements, corrected before the reports**: the spec reviewer's
+  F124 recommendation ("`resume()` and `reply()` raise": only `reply()` did); the code
+  reviewer's "about 8 tests assert `"Hello."`"; F125's scope (the constructors take
+  ids only); F127 and the F120 mutant (M16), inferred by a subagent, verified by
+  mutation.
+- **F129 committed before the user saw its diff**, the next fix touching the same file;
+  the test was the validated text.
+
+### Sizes and tests — step 6.5
+
+| File | Lines |
+| --- | --- |
+| `generator/interview.py` | 457 → 436 |
+| `generator/interview_errors.py` | new, 101 |
+| `tests/test_generator_interview.py` | 1,154 → 1,491 |
+| `tests/test_generator_interview_errors.py` | new, 62 |
+| `scripts/_interview_scenarios.py` | 337 → 340 |
+| `scripts/smoke_generator_interview.py` | 356 → 358 |
+
+Tests 905 → 925. Lint, `mypy --strict` (package, tests, both smoke scripts) and
+markdownlint clean at every commit.
+
+### Routed — step 6.5
+
+- 10.1: a scenario with an assumption left uncorrected (F122); a check that a domain the
+  user keeps is not staffed (F123).
+- 10.2: a placeholder for an unknown key in `LLMOutputValidationError`'s message and log
+  (F130).
+- Technical debt: F132 and F133 with F30 (MessageDispatcher); a new entry for v0.2
+  real-world execution (F135); the empty user text with the onboarding route (F137).
+
+### End of 6.5 (2026-12-09)
+
+Both reviews done and every finding they routed to 6.5 fixed, with F110, F119 and F120.
+Step 6 is complete. Next: the PR, on request, then the interlude.

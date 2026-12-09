@@ -196,6 +196,8 @@ The subagent's probes confirm the status recorded in 6.3.6 and 6.4, for the 6.5 
 
 ## Outcome
 
-Decided on 2026-12-09: F121, F122 (extraction prompt), F124–F127 fixed in step 6.5.3
-with F110, F119, F120; F122's scenario and F123 routed to step 10.1. No violation, no
+Done in step 6.5.3: F121 and F126 (`cff16b3`), F122 (`cf74c11`, extraction prompt
+version 3), F124 (`6f358d5`), F125 (`ffba957`), F127 (`a5dcce0`), with the known
+F110 (`56124d3`), F119 (`daac218`) and F120 (`f1328a9`); the header note of the Brief
+and the plan (`a26b067`). Routed to step 10.1: F122's scenario, F123. No violation, no
 disagreement with a recorded decision.
