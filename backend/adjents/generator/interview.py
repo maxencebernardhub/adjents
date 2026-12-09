@@ -226,7 +226,8 @@ class GeneratorInterview:
 
         The messages are read in one query and put back in the conversation's
         order. A conversation whose business context exists is complete: `reply()`
-        then raises `InterviewCompletedError`.
+        then raises `InterviewCompletedError`. Nothing is set on the instance unless
+        every row is loaded: an error leaves the instance as it was.
 
         Args:
             conversation_id: Id of the interview's `Conversation`.
@@ -260,13 +261,15 @@ class GeneratorInterview:
             raise ConversationCorruptedError(
                 conversation_id=conversation_id, missing_message_ids=missing
             )
+        messages = [message_from_table(rows_by_id[i]) for i in conversation.message_ids]
         # Complete once its business context exists (one per interview).
-        self._completed = await self._context_exists(conversation_id)
+        completed = await self._context_exists(conversation_id)
+        # Set only once every row is loaded: a failed resume leaves the instance
+        # unstarted.
+        self._completed = completed
         self._conversation = conversation
         self._conversation_row = row
-        self._messages = [
-            message_from_table(rows_by_id[i]) for i in conversation.message_ids
-        ]
+        self._messages = messages
 
     async def _next_turn(
         self, system: str, messages: list[dict[str, str]]

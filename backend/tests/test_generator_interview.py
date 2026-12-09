@@ -886,6 +886,70 @@ async def test_resume_with_a_missing_message_raises(
     assert excinfo.value.conversation_id == conversation.id
     assert excinfo.value.missing_message_ids == [lost]
 
+    # The failed resume left the instance unstarted.
+    with pytest.raises(InterviewNotStartedError):
+        await resumed.reply("Hi again.")
+    assert mock_client.complete_structured.await_count == 2
+
+
+async def _malform_the_kickoff(session: AsyncSession) -> str:
+    """Store a malformed `created_at` on the kickoff row of the only conversation,
+    so that converting the row raises `ValueError`; return the conversation id."""
+    (row,) = await _committed(session, ConversationTable)
+    kickoff = await session.get_one(
+        MessageTable, conversation_from_table(row).message_ids[0]
+    )
+    kickoff.created_at = "not-a-date"
+    await session.commit()
+    return row.id
+
+
+async def test_resume_with_a_malformed_row_leaves_the_interview_unstarted(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    await interview.start()
+    conversation_id = await _malform_the_kickoff(async_session)
+    resumed = GeneratorInterview(mock_client, loader, async_session)
+
+    with pytest.raises(ValueError):
+        await resumed.resume(conversation_id)
+
+    with pytest.raises(InterviewNotStartedError):
+        await resumed.reply("Hi, I am Alex.")
+    assert mock_client.complete_structured.await_count == 1
+
+
+async def test_a_failed_resume_of_a_completed_interview_leaves_no_completion(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    """The instance can still open its own interview, which is not complete."""
+    asked = _turn("What is your business?")
+    mock_client.complete_structured.side_effect = [
+        _AGENT_TURN,
+        _DONE_TURN,
+        _EXTRACTION,
+        _AGENT_TURN,
+        asked,
+    ]
+    iv = GeneratorInterview(mock_client, loader, async_session)
+    await iv.start()
+    await iv.reply("Ready.")
+    conversation_id = await _malform_the_kickoff(async_session)
+    # A resume happens in a new session: drop every object the first instance holds.
+    async_session.expunge_all()
+    resumed = GeneratorInterview(mock_client, loader, async_session)
+
+    with pytest.raises(ValueError):
+        await resumed.resume(conversation_id)
+
+    await resumed.start()
+    assert await resumed.reply("Hi, I am Alex.") == asked
+
 
 # --- Error handling ---
 
