@@ -2623,8 +2623,33 @@ Details in the walkthrough, section "6.3.8 — Second paid run".
 Blocks 6.3.0–6.3.8 done: every finding routed to 6.3 is fixed or decided, and F105,
 F107–F115, found during 6.3, are fixed (F106 routed to 10.1 and 10.2).
 
-**Stopped at:** 6.3 done. Next: 6.4 (docstrings and comments on the final code,
-with the size review of `interview.py`, 319 lines).
+### Step 6.4 — docstrings and comments (`c6a4730` to `ee9c359`, 2026-12-09)
+
+Details in the walkthrough, section "6.4 — Docstrings and comments".
+
+- Same method as 4.4: every module touched by step 6 read again, every sentence
+  checked against the code, each block's text proposed in full; a syntax tree
+  comparison proved that only text changed. Four commits: `c6a4730` (`interview.py`),
+  `f2278d1` (F116–F118), `4e86608` (tests), `ee9c359` (smoke scripts).
+- Probes: a second `start()` keeps the earlier messages in memory (F119); a malformed
+  row leaves `resume()` half done (F120); the interview's commit and rollback carry
+  the rows the caller left pending in its session (now in the class docstring).
+- Decided (each recommendation approved): Q1 A (F117, F118 fixed outside the planned
+  files); Q2 A (the docstrings state the contract, F119 and F120 fixed in 6.5); Q3 A
+  (`interview.py` stays one module); Q4 B (the scripts' false sentences, a finding
+  number in a docstring, five functions documented; the reading lists keep theirs).
+- Corrections to the presentation: the size estimate (≈ 360, then 400–430; 457 on
+  the draft, decided before writing); ARCHITECTURE §1 and §9 found only after the
+  user's question; six draft sentences corrected before they were proposed.
+- Sizes: `interview.py` 319 → 457 (docstrings 34 → 170 lines),
+  `test_generator_interview.py` 1,118 → 1,154, `smoke_generator_interview.py`
+  349 → 356; other files +1 to +17. Tests 905 (unchanged). Next finding: F121.
+- Routed: F119, F120 → 6.5; a docstring of `test_generator_org_generation.py` → 7.4;
+  a decision id in a `team_setup.py` comment → 8.7; moving the interview's errors to
+  their own module → Technical debt (FastAPI app).
+
+**Stopped at:** 6.4 done. Next: 6.5 (spec review, then code review, then fixes with
+F110, F119, F120).
 
 ---
 
@@ -3060,13 +3085,20 @@ Branch: `refactor/walkthrough-interview`
   - 6.3.8 done on 2026-12-09 (`47e761c`, `a009bfc`, `98b01ca`, `5d10aec`): second
     paid run, ≈ $2.77, every scenario passing in the end; F112–F115 fixed, interview
     prompt v4
-- [ ] 6.4 Docstrings + comments
+- [x] 6.4 (✅ blocks 6.4.1–6.4.4, `c6a4730`, `f2278d1`, `4e86608`, `ee9c359`)
+  Docstrings + comments
   - From 6.3.5: `interview.py` is at 319 lines (300 = review trigger, ≈ 360 expected
     with the docstrings): check that it still holds one responsibility
+  - Done on 2026-12-09: `interview.py` 457 lines, one responsibility, kept whole
+    (Q3); F116–F118 fixed; F119, F120 routed to 6.5
 - [ ] 6.5 Spec review (against the 2026-05-20 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
   - From 6.3.6 (F110): `start()` falls back to `"Hello."` when the prompt has no
     `kickoff_message`, prompt text in Python → make the key required
+  - From 6.4 (F119): a second `start()` on a used instance keeps the earlier
+    messages in memory → refuse it or start from an empty state (TDD)
+  - From 6.4 (F120): `resume()` sets the conversation and the completion before
+    converting the rows → set the state once every row is converted (TDD)
 
 ### Interlude — Project tracking files
 
@@ -3134,6 +3166,8 @@ Branch: `refactor/walkthrough-org-generation`
   declarations", while the agents only prepare them): turn such tasks into what
   v0.1 agents can do
 - [ ] 7.4 Docstrings + comments
+  - From 6.4: the module docstring of `test_generator_org_generation.py` names the
+    parts of an earlier plan ("T1: validation + T3: integration")
 - [ ] 7.5 Spec review (against the 2026-05-22 Feature Brief; LLM calls against ADR
   0012) + code review, fixes
 
@@ -3197,6 +3231,8 @@ Branch: `refactor/walkthrough-team-setup`
   `--strict` run in Makefile + CI (step 4.7 covers `adjents/` and `tests/` only —
   Q2) and fix what it reports
 - [ ] 8.7 Docstrings + comments
+  - From 6.4: the `# D3:` comment of `generator/team_setup.py:696` holds a decision
+    id, which code never cites
 - [ ] 8.8 New code review on the result (LLM calls against ADR 0012), fixes
 
 ### Step 9 — Document frontend and tooling
@@ -3471,6 +3507,9 @@ Branch: `feat/llm-router` — full `/feature` workflow
   the route knows the interface language: pass it to `start()` so the opening turn is
   in the user's language (today it is English, step 6.3.0, F94) → **FastAPI app**
   feature, with the onboarding route (step 6, 6.2b-C)
+- `generator/interview.py` is at 457 lines (500 = hard limit) with one responsibility:
+  before the onboarding route makes it grow, move the interview's errors to their own
+  module → **FastAPI app** feature, with the onboarding route (step 6.4, Q3)
 
 ---
 
@@ -3638,3 +3677,7 @@ Full ADRs in `docs/decisions/`. Summary:
 | 2026-12-09 | (6.3.8, F113) After asking a question twice without an answer, the Generator states the likely answer as an assumption the user can correct and treats the item as collected | A real user who skips a question would otherwise get it at every turn (five times in a run); run 1's correctable assumption was noted as good. Rejected: fixing the smoke scenarios only |
 | 2026-12-09 | (6.3.8, F115) The Generator never proposes a name for the user to accept: only a name the user writes counts | A proposed name taken from an unrelated "yes" would have built the team under a name the user never chose (F93). Rejected: accepting it and relying on the review |
 | 2026-12-09 | (6.3.8, F114, F104 revised) The interview smoke fails on bold and headings only; dash-led lines are reported as information | A dash-led list reads as written in plain text, and the English lists, numbered, passed. Rejected: banning lists in the prompt, a run failing on a correct reply |
+| 2026-12-09 | (6.4, Q1) The sentences step 6 made false outside the planned files are corrected in 6.4: `llm/errors.py` (F116), the prompt lists of `prompts/loader.py` and ARCHITECTURE §1 / §9 (F117), `Message.metadata` in `messaging/models.py` and ARCHITECTURE §3 (F118) | 6.4 makes the docs exact against step 6's code; three developer-facing texts. Rejected: routing them to the 6.5 review, or to the interlude |
+| 2026-12-09 | (6.4, Q2) The interview docstrings state the contract (one `start()`, on a new instance; `ValueError` on a malformed row); F119 and F120 are fixed in 6.5 | The docstring stays true after the fix; no known defect written into a docstring (as `render()` in 4.4). Rejected: describing the current behavior, a behavior change in a documentation step |
+| 2026-12-09 | (6.4, Q3) `generator/interview.py` stays one module at 457 lines; its errors move out first when the onboarding route makes it grow | One responsibility, the interview and its persistence; 300 is a review trigger and docstrings are never cut to fit. Rejected: the errors in their own module now (cosmetic, as 6.3.0 S), shorter docstrings |
+| 2026-12-09 | (6.4, Q4) The interview smoke scripts get their false sentences corrected, a finding number removed from a docstring and five functions documented; the reading lists keep their finding numbers | The reading lists are output printed for the reader of a paid run, to find the decision to check in the walkthrough; a docstring is code. Rejected: the false sentences only, deferring to 8.6 |
