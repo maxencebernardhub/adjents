@@ -1554,3 +1554,135 @@ docstrings (≈ 360 expected, hard limit 500).
 No new finding; the next number stays F110. Fixed in this block: F79, F82, F83, F87,
 F88, F91 (with F89, fixed by the type in 6.3.4); the Python correction string of the
 interview is gone.
+
+---
+
+## 6.3.6 — The interview prompts for Claude 5.5 (2026-12-09)
+
+Block 6.3.6 of the 6.3 plan: the task text of both interview prompts rewritten along the
+6.3.0 decisions (F93–F97, F102–F104, H2, H12), frontmatter `version: 2` (`ab703db`);
+then F110, found while planning the block (`799609b`). Every text the model reads was
+proposed word for word and approved before being written: `interview.md` in two
+validations, then the extraction prompt.
+
+### H2 and H12 — the audit's proposed hunks
+
+The 6.3.0 audit cited H2 and H12 without the repository holding their text (it stayed in
+the audit report, outside the repository). Their substance, as drafted then:
+
+- **H2** (A5): "The application opens the conversation with an automatic first message,
+  before the user has written anything: it tells you nothing about the user." The prompt
+  no longer quotes the kickoff, so `"Hello."` is written once, in the frontmatter.
+- **H12** (A4, A16): record what the user stated or agreed to; the transcript also holds
+  the Generator's questions and suggestions, and a suggestion the user did not confirm
+  is not a fact; add no fact the user did not give, because a guess becomes part of the
+  team; organising what the user said (for example grouping the tasks they delegate into
+  domains) is part of the task, adding a domain or a figure they never mentioned is not.
+
+Both were drafts whose wording was left to this block (6.3.0 notes: "substance kept,
+wording validated in the 6.3.6 diffs").
+
+### Decisions — block 6.3.6 (2026-12-09)
+
+The block plan and the structure of `interview.md` came first, with four questions; each
+recommendation was approved, except Q1b.
+
+- **Q1a — section markers, A: `##` headings** (recommended), the item table kept as a
+  table. Rejected: XML tags (mixed styles next to the `#` title MD041 requires and the
+  markdown table; the prompt holds instructions only, nothing to set apart), no headings
+  (six topics in one block). Run 1's bold and emoji mirrored a bullet-heavy prompt, not
+  its headings; the `message` description forbids markdown with its reason, and 6.3.7
+  checks the replies automatically.
+- **Q1b — the three closing questions, B: a numbered list of their intents**, chosen by
+  the user against the recommendation (A, prose with ordinals, the letter of F104). The
+  docs ("Prompting best practices") number steps whose order matters, and the Brief
+  fixes the order. Departure from F104's "behavior sections in prose", for this list
+  only.
+- **Q2 — the kickoff, A: `kickoff_message` stays `"Hello."`** (recommended); the prompt
+  calls it an automatic first message without quoting it. No code, test or stored-data
+  change; a natural greeting if a UI replays the history. Rejected: a kickoff stating
+  what it is (stored as the user's text, hence shown as such and read by the
+  extraction). Dropping the kickoff is impossible: a request starts with a `user` turn.
+- **Q3 — F110, A: a test now, in its own commit**; the Python default `"Hello."` routed
+  to 6.5. Rejected: routing the test to 6.5 (the gap left open through 6.3.7 and 6.3.8),
+  making the key required now (touches `interview.py` and every stub).
+- **Q4 — the extraction prompt**: a title and three paragraphs (the task and its reader;
+  what counts as a fact; the transcript's form). The third paragraph is an addition to
+  H12: the automatic first `User:` message and the English opening (F94) could blur the
+  language of the interview.
+- The extraction prompt's frontmatter `description` loses "JSON" (read by no code).
+  ARCHITECTURE §9's frontmatter example (`version: 1`) is left as is: it shows the
+  syntax.
+- Not adopted from "Prompting Claude Opus 5.5": the two sentences that make the model
+  treat earlier answers as settled (the interview builds on earlier turns, effect
+  unmeasured); the `<pasted_content>` markers (a matter for the onboarding route).
+
+### What was written (`ab703db`)
+
+| Section | Decisions | Content |
+| --- | --- | --- |
+| Introduction | F102 | The Generator collects, the team is designed after the interview from what it collected, the user then reviews each agent |
+| Opening and language | H2, F94 A | Automatic first message; English opening saying the user may answer in their language; switch at the user's first message, English kept while it is too short to tell |
+| The 12 mandatory items | F93 A, F92, F97, F95, D3b | Table kept; rows rewritten: `identity` (name to be called by and business name, asked early with the reason, collected once the user's name is known), `delegation` (both sides asked explicitly; "domains the team covers"), `availability` (when the user can answer and review; a limit on the agents' hours is a separate constraint), `existing_tools` (no "integrations"), `closing`. Seven rows unchanged |
+| How to lead the conversation | F104 A, A14, A15 | Prose with reasons; the example "the finance side of your team"; the `missing_mandatory_info` bullet removed (D1) |
+| The team and this version of Adjents | F102 A, F95 A | Domains, never a team composition; the v0.1 limits stated at least once when the topic comes up |
+| Advice and figures | F103 B | Brief, general, no figure, the competent source named, only when asked; the reason given |
+| Closing the interview | F96 A, Q1b B | The three intents numbered, in the interview's language; new information, the sentence before question 3, a "no", a "not now" |
+| Extraction prompt | H12, Q4 | Task and reader; facts versus suggestions, shaping allowed, adding not; the transcript's form |
+
+Points checked against the decisions and the code while writing:
+
+- The availability row does not say that agents may work outside the user's hours, as
+  the audit's draft did: until 7.3, `org_generation.md:100-101` makes the user's
+  availability the default window of every agent, so the model would tell the user
+  something false. Routed to 7.3.
+- One sentence in "Advice and figures" is not in a decision: the no-figure rule applies
+  to what the Generator says, not to what it collects, so that it does not block the
+  `financial_goals` item.
+- D1 boundary: an interview call sends `InterviewTurn`'s schema only (`_next_turn`), so
+  the model running the interview never reads the extraction's field descriptions; the
+  table says what to ask (D3b). "The interview is complete only after a yes to the third
+  question" names no field: it states the flow that the "no" rule builds on.
+- No description of `models.py` needed a change.
+
+### F110 — the kickoff read from the prompt (`799609b`)
+
+- No test wrote `kickoff_message`: every stub prompt lacks it, and the default equals
+  the real value. Mutation of the read into the constant `"Hello."`: **survived**, 904
+  green.
+- `test_start_takes_the_kickoff_from_the_prompt` rewrites the stub before the loader's
+  first `get()` with `kickoff_message: "Bonjour."` and checks the call and the stored
+  user message. Green at once (characterization), proven by two mutations, both killed:
+  the read replaced by the constant, the stored kickoff replaced by `"Hello."`.
+
+### Corrections to the presentation — block 6.3.6
+
+- Sizes: about 85 and 31 lines were announced for the two prompts; the files have 107
+  and 26 (paragraphs wrapped at 88 characters, not recounted). The approved text is
+  unchanged.
+
+### Sizes and tests — block 6.3.6
+
+| File | Lines |
+| --- | --- |
+| `prompts/generator/interview.md` | 68 → 107 |
+| `prompts/generator/extract_business_context.md` | 13 → 26 |
+| `tests/test_generator_interview.py` | 1,096 → 1,118 |
+
+Tests 904 → 905. The prompt commit has no red and no mutation (prompt text only); the
+two tests reading the real prompts stay green. The model's behavior is checked by the
+6.3.7 scenarios and the 6.3.8 paid run.
+
+### Findings — block 6.3.6
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F110 | `generator/interview.py:121`; `tests/test_generator_interview.py` | Test gap | 🟢 | No test wrote `kickoff_message`, and the default equals the real value: the read from the prompt was unproven (surviving mutation) → test with another kickoff (fixed, `799609b`); the default `"Hello."` is prompt text in Python → make the key required | 6.3.6 (test), 6.5 (default) |
+
+Next number: F111.
+
+### Routed — block 6.3.6
+
+- 7.3: once agents default to no window, the availability row may say that the agents
+  can work outside the user's hours.
+- 6.5: the `"Hello."` default of `start()` (F110).
