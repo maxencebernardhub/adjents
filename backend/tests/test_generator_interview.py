@@ -951,6 +951,70 @@ async def test_a_failed_resume_of_a_completed_interview_leaves_no_completion(
     assert await resumed.reply("Hi, I am Alex.") == asked
 
 
+async def _store_generator_metadata(
+    session: AsyncSession, metadata: dict[str, object]
+) -> str:
+    """Store `metadata` on the Generator message of the only conversation, opened by
+    `start()`; return the conversation id."""
+    (row,) = await _committed(session, ConversationTable)
+    reply = await session.get_one(
+        MessageTable, conversation_from_table(row).message_ids[1]
+    )
+    reply.metadata_json = json.dumps(metadata)
+    await session.commit()
+    return row.id
+
+
+async def test_resume_with_a_stored_turn_no_longer_valid_raises(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    """The turn fails at the resume, once; the instance stays unstarted."""
+    await interview.start()
+    conversation_id = await _store_generator_metadata(
+        async_session, {"ready_to_generate": False}
+    )
+    resumed = GeneratorInterview(mock_client, loader, async_session)
+
+    with pytest.raises(ValidationError):
+        await resumed.resume(conversation_id)
+
+    with pytest.raises(InterviewNotStartedError):
+        await resumed.reply("Hi, I am Alex.")
+    assert mock_client.complete_structured.await_count == 1
+
+
+async def test_a_resumed_turn_replays_its_stored_text(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    """The stored text wins over a `message` key in the stored state."""
+    opening = _turn("Who are you?")
+    mock_client.complete_structured.side_effect = [opening, _turn("Q2?")]
+    await GeneratorInterview(mock_client, loader, async_session).start()
+    conversation_id = await _store_generator_metadata(
+        async_session,
+        {
+            "ready_to_generate": False,
+            "missing_mandatory_info": [],
+            "message": "Injected.",
+        },
+    )
+    resumed = GeneratorInterview(mock_client, loader, async_session)
+    await resumed.resume(conversation_id)
+
+    await resumed.reply("I am Alex.")
+
+    assert mock_client.complete_structured.await_args.args[0] == [
+        {"role": "user", "content": _KICKOFF},
+        _replayed(opening),
+        {"role": "user", "content": "I am Alex."},
+    ]
+
+
 # --- Error handling ---
 
 

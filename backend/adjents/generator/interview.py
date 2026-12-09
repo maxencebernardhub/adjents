@@ -188,8 +188,6 @@ class GeneratorInterview:
                 truncated or otherwise unusable.
             LLMOutputValidationError: A reply (turn or extraction) fails validation
                 twice.
-            ValidationError: A stored Generator message no longer forms a valid
-                turn.
             SQLAlchemyError: Any other write failure; the session is rolled back.
         """
         if self._conversation is None:
@@ -238,7 +236,9 @@ class GeneratorInterview:
             ConversationNotFoundError: No conversation has this id.
             ConversationCorruptedError: The conversation lists messages missing
                 from the database.
-            ValueError: A stored row is malformed (`db/convert`).
+            ValueError: A stored row is malformed (`db/convert`), or a stored
+                Generator message no longer forms a valid turn (Pydantic's
+                `ValidationError`, a `ValueError`).
         """
         if self._conversation is not None:
             raise InterviewAlreadyStartedError(conversation_id=self._conversation.id)
@@ -262,6 +262,10 @@ class GeneratorInterview:
                 conversation_id=conversation_id, missing_message_ids=missing
             )
         messages = [message_from_table(rows_by_id[i]) for i in conversation.message_ids]
+        # A stored turn that no longer validates fails here, once, not at every reply.
+        for msg in messages:
+            if msg.from_agent == _GENERATOR_ID:
+                _stored_turn(msg)
         # Complete once its business context exists (one per interview).
         completed = await self._context_exists(conversation_id)
         # Set only once every row is loaded: a failed resume leaves the instance
@@ -293,9 +297,7 @@ class GeneratorInterview:
             elif msg.from_agent == _GENERATOR_ID:
                 # Replayed as the JSON object the model produced, rebuilt from the
                 # text and the stored state, so the model sees its own format.
-                turn = InterviewTurn.model_validate(
-                    {"message": msg.content, **msg.metadata}
-                )
+                turn = _stored_turn(msg)
                 result.append({"role": "assistant", "content": turn.model_dump_json()})
         return result
 
@@ -416,3 +418,8 @@ class GeneratorInterview:
             elif msg.from_agent == _GENERATOR_ID:
                 parts.append(f"Agent: {msg.content}")
         return "\n\n".join(parts)
+
+
+def _stored_turn(msg: Message) -> InterviewTurn:
+    """The turn a Generator message stores: its state, then its text, which wins."""
+    return InterviewTurn.model_validate({**msg.metadata, "message": msg.content})
