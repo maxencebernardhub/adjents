@@ -71,8 +71,8 @@ class InterviewTurn(BaseModel):
     message: str = Field(
         description=(
             "Your reply to the user, in plain text: sentences and paragraphs "
-            "separated by line breaks, without markdown or emoji, because the chat "
-            "window displays the text exactly as written."
+            "separated by line breaks, without markdown, because the chat window "
+            "displays the text exactly as written, markdown symbols included."
         )
     )
     ready_to_generate: bool = Field(
