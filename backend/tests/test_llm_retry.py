@@ -1,4 +1,12 @@
-"""Tests for llm.retry: complete_structured_with_retry."""
+"""Tests for llm.retry: complete_structured_with_retry.
+
+The helper runs against a stub output type, `_Count`, whose field constraint
+(`ge=0`) and model validator stand for the rules a schema sent cannot enforce, and
+a `MagicMock(spec=AnthropicClient)` whose `complete_structured` is an `AsyncMock`.
+The tests assert the exact arguments of the calls: the retry's turns, the feedback
+text, the keywords passed through. `_invalid()` builds the
+`LLMOutputValidationError` the client would raise for a reply failing `_Count`.
+"""
 
 import inspect
 from typing import Annotated, Literal, Self
@@ -31,6 +39,8 @@ _CALL_KWARGS: dict[str, object] = {
 
 
 class _Count(BaseModel):
+    """A stub output type with a field constraint and a model validator."""
+
     label: str
     value: Annotated[int, Field(ge=0)]
     tags: list[Literal["a", "b"]]
@@ -56,12 +66,14 @@ def _invalid(output: str) -> LLMOutputValidationError:
 
 @pytest.fixture
 def client() -> MagicMock:
+    """An LLM client whose `complete_structured` returns a valid `_Count`."""
     client = MagicMock(spec=AnthropicClient)
     client.complete_structured = AsyncMock(return_value=_VALID)
     return client
 
 
 async def _call(client: MagicMock, messages: list[dict[str, str]]) -> _Count:
+    """The helper on `messages`, with the test's correction, system and cap."""
     return await complete_structured_with_retry(
         client,
         messages,
@@ -163,8 +175,8 @@ async def test_a_second_invalid_reply_raises_its_error_unchanged(
 async def test_an_unusable_response_is_not_retried(
     client: MagicMock, error: Exception
 ) -> None:
-    """ADR 0012: refusals and truncations are never retried; only invalid output
-    is."""
+    """Only invalid output is retried (ADR 0012): refusals, truncations, other
+    unusable responses and errors raised before the request propagate at once."""
     client.complete_structured.side_effect = error
 
     with pytest.raises(type(error)) as exc_info:

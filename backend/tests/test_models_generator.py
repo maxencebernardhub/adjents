@@ -1,5 +1,15 @@
-"""Tests for generator.models: BusinessContext, its extraction output type, the
-interview turn and its item keys."""
+"""Tests for generator.models: the interview turn and the business context.
+
+`BusinessContext` is tested as a domain model (required and nullable fields, the
+`WorkHours` check of `user_availability`, a timezone-aware `created_at`, errors
+that hide the input) and as the extension of `BusinessContextExtraction`.
+`InterviewTurn` is tested with its model checks and its item keys, which must match
+the item table of the real `generator/interview` prompt. Both output types
+(`InterviewTurn`, `BusinessContextExtraction`) also get the tests of ARCHITECTURE
+§12, on the schema built by `anthropic.transform_schema()` as the client builds it:
+a description for the object and for every field, no developer note at any depth;
+and an unknown key refused by the validator.
+"""
 
 import re
 from collections.abc import Iterator
@@ -18,8 +28,11 @@ from adjents.generator.models import (
     MandatoryItem,
 )
 
+# --- BusinessContext ---
+
 
 def make_bc(**overrides: object) -> BusinessContext:
+    """A valid `BusinessContext`; keyword arguments replace its fields."""
     defaults: dict[str, object] = {
         "id": "bc-001",
         "conversation_id": "conv-001",
@@ -133,8 +146,8 @@ def test_business_context_rejects_naive_datetime() -> None:
 
 
 def test_business_context_validation_error_hides_the_input() -> None:
-    """The interview wraps this error in its own: it must name the field, never
-    the extracted business data."""
+    """A validation error can reach logs and error reports: it names the field,
+    never the business data it holds."""
     with pytest.raises(ValidationError) as exc_info:
         make_bc(target_clients="Patients of Dr X")
     assert "target_clients" in str(exc_info.value)
@@ -162,7 +175,8 @@ def test_business_context_full_example() -> None:
 
 
 def test_business_context_adds_only_its_own_fields() -> None:
-    """One definition per extracted field: the domain model inherits them (D2)."""
+    """One definition per extracted field: the domain model inherits them and
+    adds only the fields the interview sets."""
     assert issubclass(BusinessContext, BusinessContextExtraction)
     own = set(BusinessContext.model_fields) - set(
         BusinessContextExtraction.model_fields
@@ -182,6 +196,7 @@ _INTERVIEW_PROMPT = (
 
 
 def make_turn(**overrides: object) -> InterviewTurn:
+    """A valid turn that does not conclude; keyword arguments replace its fields."""
     data: dict[str, object] = {
         "message": "What is your business called?",
         "ready_to_generate": False,
@@ -192,6 +207,7 @@ def make_turn(**overrides: object) -> InterviewTurn:
 
 
 def _errors(exc_info: pytest.ExceptionInfo[ValidationError]) -> list[tuple[Any, str]]:
+    """The `(loc, type)` pair of each error."""
     return [(error["loc"], error["type"]) for error in exc_info.value.errors()]
 
 
@@ -240,7 +256,7 @@ def test_interview_turn_refuses_an_unknown_item_key() -> None:
 
 
 def test_interview_turn_refuses_a_string_for_the_item_list() -> None:
-    """The former parsing turned a string into a list of its characters."""
+    """A string is refused, never read as a list of its characters."""
     with pytest.raises(ValidationError) as exc_info:
         make_turn(missing_mandatory_info="identity")
     assert _errors(exc_info) == [(("missing_mandatory_info",), "list_type")]
@@ -282,6 +298,7 @@ def _descriptions(schema: object) -> Iterator[str]:
 
 
 def _valid_output(output_type: type[BaseModel]) -> dict[str, object]:
+    """A valid output of `output_type`, as the dict the model would send."""
     if output_type is InterviewTurn:
         return make_turn().model_dump()
     return make_bc().model_dump(exclude={"id", "conversation_id", "created_at"})

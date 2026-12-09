@@ -1,4 +1,33 @@
-"""Tests for generator.interview: GeneratorInterview."""
+"""Tests for generator.interview: GeneratorInterview and its errors.
+
+What is tested: the opening turn (the kickoff read from the prompt, the
+conversation and its first two messages stored); each reply (the history replayed
+in order, a Generator turn stored as its text and its state and replayed as its
+compact JSON, nothing stored when a call fails); the retry of invalid output, for
+the turns and for the extraction; the business context built in the closing turn
+and stored in its commit; `resume()` (one query, the stored order, completion
+restored); the errors (calling order, completed interview, unknown or corrupted
+conversation, failed commits); the LLM call contract (effort, refusals not
+retried).
+
+Idioms:
+
+- The LLM is a `MagicMock(spec=AnthropicClient)` whose `complete_structured` is an
+  `AsyncMock`: the tests set the turns it returns and assert the exact arguments of
+  the calls. Invalid output is the `LLMOutputValidationError` the client would
+  raise for a given reply (`_invalid()`).
+- The `loader` fixture writes stub prompts to a temporary directory, so the tests
+  check that the interview sends their bodies, whatever the real prompts say.
+- The database is the in-memory SQLite of the `async_session` fixture, built by the
+  production factories. `_committed()` reads what a commit stored, which a read in
+  the writer's session cannot prove; `_recorded_sql()` collects the SQL statements
+  sent, to count the queries. Two instances of one conversation share that session;
+  `expunge_all()` stands for a resume in a new session.
+- Failed commits come from the database itself where possible: an existing business
+  context (`UNIQUE`), a message id already taken (`_taken_message()` with a patched
+  `uuid`). A failing `COMMIT` itself, which no constraint reaches, is a patched
+  `commit()`.
+"""
 
 import json
 from collections.abc import Iterator, Sequence
@@ -134,10 +163,12 @@ def _invalid(output_type: type[BaseModel], output: str) -> LLMOutputValidationEr
 
 
 def _invalid_turn(output: str) -> LLMOutputValidationError:
+    """`_invalid()` for an interview turn."""
     return _invalid(InterviewTurn, output)
 
 
 def _invalid_extraction(output: str) -> LLMOutputValidationError:
+    """`_invalid()` for a business context extraction."""
     return _invalid(BusinessContextExtraction, output)
 
 
@@ -176,6 +207,7 @@ def _recorded_sql(session: AsyncSession) -> Iterator[list[str]]:
 
 @pytest.fixture
 def mock_client() -> MagicMock:
+    """An LLM client whose `complete_structured` returns the opening turn by default."""
     client = MagicMock(spec=AnthropicClient)
     client.complete_structured = AsyncMock(return_value=_AGENT_TURN)
     return client
@@ -183,6 +215,8 @@ def mock_client() -> MagicMock:
 
 @pytest.fixture
 def loader(tmp_path: Path) -> PromptLoader:
+    """A loader on stub `generator/` prompts; the interview prompt sets no
+    `kickoff_message`, so `start()` sends its default."""
     prompts_dir = tmp_path / "prompts"
     (prompts_dir / "generator").mkdir(parents=True)
     (prompts_dir / "generator" / "interview.md").write_text(
@@ -203,6 +237,7 @@ def interview(
     loader: PromptLoader,
     async_session: AsyncSession,
 ) -> GeneratorInterview:
+    """An interview on the mock client, the stub prompts and the test session."""
     return GeneratorInterview(mock_client, loader, async_session)
 
 
@@ -399,6 +434,7 @@ async def test_reply_updates_conversation_message_ids(
 
 
 def _conversation_reads(statements: list[str]) -> list[str]:
+    """The statements that read the `conversations` table."""
     return [
         s for s in statements if s.startswith("SELECT") and "FROM conversations" in s
     ]
