@@ -1686,3 +1686,131 @@ Next number: F111.
 - 7.3: once agents default to no window, the availability row may say that the agents
   can work outside the user's hours.
 - 6.5: the `"Hello."` default of `start()` (F110).
+
+---
+
+## 6.3.7 — Interview smoke scenarios (2026-12-09)
+
+Block 6.3.7 of the 6.3 plan: F99, F100 and the smoke part of F101, with the automatic
+F104 checks (`fd32997`); before it, the emoji part of F104 revised (`8f43524`). The
+scripted user messages, sent to the real model, were proposed word for word and
+approved one scenario at a time, as was the new `message` description.
+
+### Probe — block 6.3.7
+
+`make_engine("sqlite+aiosqlite://")` builds a `StaticPool`: every session shares one
+connection, so a second session from `make_session_factory()` sees what the first one
+committed. The smoke can thus resume the interview in a new session, as after a
+restart, with no LLM call.
+
+### Decisions — block 6.3.7 (2026-12-09)
+
+- **Q1 — who plays the user, A: scripted messages** (recommended). Same input at every
+  run, no extra cost, no new prompt; the checks bear on the outcome, not on the order of
+  the questions, and whether a "no" met the third closing question is read by a human.
+  Rejected: an LLM playing a persona (about twice the cost, a prompt to maintain, input
+  that varies between runs); possible with the step 10 eval.
+- **Q2 — four scenarios** (recommended): `alex`, `fr`, `noname`, `closing-no`, each with
+  automatic checks and a reading list for what only a human can judge. The "not now" of
+  F96 is not covered: it leaves the interview open and produces nothing to check.
+- **Q2b — emoji, C** (revised, see the corrections below): `"or emoji"` dropped from the
+  `InterviewTurn.message` description; the smoke counts emoji as information, never as
+  a failure.
+- **Q3 — `resume()`, A: in every scenario** (recommended), after the third scripted
+  turn, in a new session and a new instance. Free (no LLM call) and the real case of a
+  returning user. Rejected: `alex` only.
+- **Q4 — the scenario data, B: `scripts/_interview_scenarios.py`** (recommended). The
+  user asked whether a module used by one script only is a problem: no, the split is
+  for readability (the 400-line rule serves it), like test data kept apart from the
+  code using it; the leading `_` follows `_common.py`, an imported module rather than a
+  script to run. Rejected: one file with speculative shared helpers in `_common.py`
+  (no other user; the duplicated helpers stay in 8.6), one file of about 460 lines, a
+  JSON file (loses the types `mypy --strict` checks).
+- **Q5 — the command line, A: `--scenario {alex,fr,noname,closing-no}`, `alex` by
+  default, one scenario per run** (recommended): the paid run can stop after the first
+  surprise. Rejected: an `all` value.
+- The `alex` turns are kept as they were (F100 fixed only), so that the second paid run
+  compares with the first turn by turn.
+
+### What was written (`8f43524`, `fd32997`)
+
+- `8f43524`: the `message` description now reads "Your reply to the user, in plain
+  text: sentences and paragraphs separated by line breaks, without markdown, because
+  the chat window displays the text exactly as written, markdown symbols included."
+  No test reads its content; no red, no mutation.
+- `fd32997`, `scripts/_interview_scenarios.py`: `Turn` (`may_conclude`: the interview
+  may conclude on it; `expect_missing`: items the reply must still list), `Expect`
+  (`equals`, `contains_all`, `contains_any`, `not_empty`; case and hyphens ignored,
+  several fields searched together), `Scenario` (`resume_after=3`, a reading list).
+
+| Scenario | Turns | Tests above all | Automatic checks beyond the common ones |
+| --- | :-: | --- | --- |
+| `alex` | 10 | Run 1 replayed (comparison); F92, F95, F97, F102, F103 | name, business name, `en`, `18:00-23:00`, weekdays in `additional_context`, auto-entrepreneur, no human coverage, Figma and Qonto |
+| `fr` | 10 | F94; no business name; a domain covered by a person; F103 and F95 asked directly | `fr`, Camille, `business_name` None, `09:00-17:00`, days, "micro", human coverage not empty, Lightroom and Instagram |
+| `noname` | 14 | F93: no conclusion without the user's name, nickname accepted; F92 with two windows | `identity` still missing after the "yes" without a name; Jay; Brightline English; `14:00-17:00`; sole trader; Zoom and Stripe |
+| `closing-no` | 13 | F96: "not yet" with a new request, then the third question again | the `alex` checks; "portfolio" in `tasks_to_delegate` or `domains_to_staff` |
+
+- `fd32997`, the smoke script: common checks — the interview concludes on a turn marked
+  `may_conclude`; no `**`, no line starting with `#` or `-` in any reply (F104); the
+  context belongs to the resumed conversation; a context exists. Every field of the
+  `BusinessContext` printed (F99); the emoji count as information; the reading list;
+  exit 1 when a check fails. Not announced in the plan and stated at the presentation:
+  expectations naming an unknown `BusinessContext` field are refused before any paid
+  call, where a typo would otherwise fail after the run.
+
+### Offline verification — block 6.3.7
+
+A driver in the session scratchpad replaced the router and the client (mocked
+`complete_structured`, no key read); the interview, the database, the prompts and the
+validation were the real ones. 13 cases, each check type passing once and failing once:
+`alex` passing (13 PASS) and failing (12 FAIL: conclusion on turn 8, `**`, `#`, `-`,
+every expectation; 1 emoji counted without failing); `alex` never concluding (no
+extraction call); `fr` passing and failing (`equals None`, `not_empty`,
+`contains_any`); `noname` passing, concluding on turn 9 (refused, `identity` absent)
+and concluding on turn 5 ("turn not reached"); `closing-no` passing and failing (two
+fields searched together); no resume (the id check fails); a misspelt field (exit 1,
+no call). The scripted texts hold no words glued by a concatenation (F100).
+
+### Q&A — block 6.3.7
+
+**Q — So the smoke script was tested and works as expected?** Not entirely: the script
+was tested, not its behavior against the real model. Proven offline: the flow, the
+resume, each check, the report and the exit code. Not proven: the arguments the mock
+received (`MagicMock(spec=…)` checks no signature; the script calls only the
+interview's public API, checked by mypy); the extracted values, invented by the driver,
+so wording-based checks (weekdays, "micro", "sole trader") may fail on a correct
+extraction and must be read before concluding; whether a scripted scenario concludes
+within its turns (`noname` the most exposed); real conditions (network, `--llm-debug`,
+duration, cost). These are what the paid run of 6.3.8 shows; `alex` first, the others
+decided on its result.
+
+### Corrections to the presentation — block 6.3.7
+
+- **Q2b — emoji.** First recommendation: an automatic emoji check, applying F104's "no
+  emoji". The user doubted it: the frontend may support emoji one day, and enforcing a
+  ban would then need a change. Re-examined: emoji are Unicode characters, displayed as
+  they are in a plain-text window (a typed ":-)" is another matter); the description's
+  reason, "the chat window displays the text exactly as written", holds for markdown
+  only; allowing emoji later would mean one sentence of the description, not a rewrite.
+  Revised and chosen: C. F104 revised on this point; the markdown rule and its checks
+  stay (F111).
+
+### Sizes and tests — block 6.3.7
+
+| File | Lines |
+| --- | --- |
+| `scripts/smoke_generator_interview.py` | 216 → 328 |
+| `scripts/_interview_scenarios.py` | new, 332 |
+| `generator/models.py` | 228 → 228 |
+
+Tests 905, unchanged (smoke scripts are not run by pytest). Lint, `mypy --strict` of
+both scripts (`MYPYPATH=scripts`) and of the package, clean.
+
+### Findings — block 6.3.7
+
+| # | File:line | Category | Sev. | Finding → recommendation | Step |
+| --- | --- | --- | :-: | --- | --- |
+| F111 | `generator/models.py:72-76` | LLM text | 🟢 | The `message` description gave the model a reason true for markdown only ("displays the text exactly as written") to ban emoji too → keep the markdown ban with an exact reason, drop the emoji ban (fixed, `8f43524`) | 6.3.7 |
+
+Fixed in this block: F99, F100, F101 (smoke scenarios; the eval stays in 10.1), F111.
+Next number: F112.
