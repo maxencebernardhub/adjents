@@ -4,14 +4,18 @@ Linked feature : feat/generator-agent-interview
 Key files      : adjents/generator/interview.py
                  adjents/prompts/generator/interview.md
                  adjents/prompts/generator/extract_business_context.md
+                 scripts/_interview_scenarios.py (the scenarios)
 
-Runs a scripted conversation with the real Anthropic API (model chosen by
-LLMRouter.get_generator_client()) and verifies that a BusinessContext is
-produced at the end. Uses an in-memory SQLite DB — does not touch
-data/adjents.db. Makes paid API calls.
+Plays one scripted scenario against the real Anthropic API (model chosen by
+LLMRouter.get_generator_client()) until the interview concludes, resuming it in a
+new session partway through, as after a restart. Then checks automatically where
+it concluded, the format of the Generator's replies and the extracted
+BusinessContext, prints every field of that context, the checks and a reading list
+of what only a human can judge. Exits 1 if a check fails. Uses an in-memory SQLite
+DB — does not touch data/adjents.db. Makes paid API calls.
 
 Usage (from backend/):
-    uv run python scripts/smoke_generator_interview.py [--llm-debug]
+    uv run python scripts/smoke_generator_interview.py [--scenario NAME] [--llm-debug]
 
 Requirements:
     ANTHROPIC_API_KEY set in .env (backend/ or project root) or in environment.
@@ -21,75 +25,43 @@ import argparse
 import asyncio
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from _common import LLM_DEBUG_HELP, configure_llm_logging
+from _interview_scenarios import SCENARIOS, Expect, Scenario
 from dotenv import load_dotenv
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from adjents.db.convert import business_context_from_table
 from adjents.db.engine import create_db_and_tables, make_engine, make_session_factory
-from adjents.db.tables import BusinessContextTable
+from adjents.db.tables import BusinessContextTable, ConversationTable
 from adjents.generator.interview import GeneratorInterview, InterviewError
+from adjents.generator.models import BusinessContext, InterviewTurn
+from adjents.llm.anthropic_client import AnthropicClient
 from adjents.llm.errors import LLMOutputValidationError, LLMResponseError
 from adjents.prompts.loader import PromptLoader
 from adjents.router.router import LLMConfigError, LLMRouter
 
-# --- Scripted turns (Alex Chen scenario from the roleplay spec) ---
-# Reference: docs/specs/2026-05-20-generator-agent-interview-roleplay.md
-
-_SCRIPTED_TURNS = [
-    (
-        "Hi, I'm Alex Chen. I'm a salaried UX designer specialised in mobile apps "
-        "(iOS / Android) and I want to go freelance."
-    ),
-    (
-        "I've worked on mobile app redesigns for 3 years, about 30 releases. "
-        "I use Figma, Miro, Sketch, and Hotjar. "
-        "Clients were internal B2C product teams."
-    ),
-    (
-        "I'd like to target startups mainly, but I'm open to SMEs and agencies. "
-        "I'm scared of everything non-design: admin, accounting, invoicing, "
-        "prospecting, and LinkedIn communication."
-        "I live in Paris and would like to work with french companies only."
-    ),
-    (
-        "A friend advised auto-entrepreneur status. "
-        "I have about 200 LinkedIn contacts. "
-        "I want to start now, working evenings 18:00-23:00 (weekdays only) "
-        "while keeping my day job."
-    ),
-    (
-        "For external communications (prospects, clients) I want to validate first. "
-        "For everything else agents can go fully autonomous. "
-        "My goal is at least 2000€ net per month; fixed costs are about 1000€/month. "
-        "My target daily rate is 450€."
-    ),
-    (
-        "No one else covers those domains. "
-        "Oh — I'd like to call my company Luminescence. "
-        "I've already set up a pro address, alex@luminescence.com, on Google "
-        "Workspace, and opened a Qonto business account. "
-        "I think that's everything."
-    ),
-    (
-        "For prospecting: find and qualify startup leads, draft outreach messages "
-        "for my review. "
-        "For LinkedIn: draft posts about UX twice a week for my approval. "
-        "For admin and accounting: issue invoices, chase late payments, "
-        "handle URSSAF declarations and track expenses."
-    ),
-]
-
-# Fallback closing answers used if the interview is not complete after _SCRIPTED_TURNS
-_CLOSING_TURNS = [
-    "Nothing else to add for now.",
-    "No, I think we've covered all the domains I want to delegate.",
-    "Yes, I'm ready to build my team!",
-]
-
 _WIDTH = 72
+_INTERVIEW_ERRORS = (InterviewError, LLMResponseError, LLMOutputValidationError)
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    passed: bool
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class Reply:
+    """A Generator reply, labelled by the user turn it answers."""
+
+    label: str
+    turn: InterviewTurn
 
 
 def _hr(char: str = "─") -> None:
@@ -111,10 +83,188 @@ def _load_env() -> None:
     load_dotenv(root_env, override=False)
 
 
+# --- Checks ---
+
+
+def _normalized(text: str) -> str:
+    return text.casefold().replace("-", " ")
+
+
+def _check_expectation(context: BusinessContext, expect: Expect) -> Check:
+    values = [getattr(context, name) for name in expect.fields]
+    name = f"{' + '.join(expect.fields)} {expect.rule} {expect.value!r}"
+    shown = values[0] if len(values) == 1 else values
+    if expect.rule == "equals":
+        actual = values[0]
+        actual = tuple(actual) if isinstance(actual, list) else actual
+        return Check(name, actual == expect.value, f"got {shown!r}")
+    if expect.rule == "not_empty":
+        return Check(name, any(v and str(v).strip() for v in values), f"got {shown!r}")
+    items = [
+        v for value in values for v in (value if isinstance(value, list) else [value])
+    ]
+    text = _normalized("\n".join(str(item) for item in items if item is not None))
+    needles = expect.value if isinstance(expect.value, tuple) else (str(expect.value),)
+    found = [_normalized(needle) in text for needle in needles]
+    passed = all(found) if expect.rule == "contains_all" else any(found)
+    return Check(name, passed, f"got {shown!r}")
+
+
+def _format_checks(replies: list[Reply]) -> list[Check]:
+    """F104: the chat window shows the text as written, markdown symbols included."""
+    rules = (
+        ("no bold (**) in any reply", lambda line: "**" in line),
+        ("no line starting with #", lambda line: line.lstrip().startswith("#")),
+        ("no line starting with -", lambda line: line.lstrip().startswith("-")),
+    )
+    checks = []
+    for name, breaks in rules:
+        offending = [
+            r.label
+            for r in replies
+            if any(breaks(line) for line in r.turn.message.splitlines())
+        ]
+        checks.append(Check(name, not offending, ", ".join(offending)))
+    return checks
+
+
+def _emoji_count(replies: list[Reply]) -> int:
+    """Characters in the main emoji blocks: information only, never a failure."""
+    return sum(
+        1
+        for r in replies
+        for char in r.turn.message
+        if 0x1F000 <= ord(char) <= 0x1FAFF or 0x2600 <= ord(char) <= 0x27BF
+    )
+
+
+def _turn_checks(
+    scenario: Scenario, replies: list[Reply], concluded_on: int | None
+) -> list[Check]:
+    if concluded_on is None:
+        conclusion = Check("concludes on a 'yes' turn", False, "never concluded")
+    else:
+        turn = scenario.turns[concluded_on]
+        conclusion = Check(
+            "concludes on a 'yes' turn",
+            turn.may_conclude,
+            f"concluded on turn {concluded_on + 1}: {turn.text!r}",
+        )
+    checks = [conclusion]
+    # replies[0] answers the kickoff; replies[i] answers turns[i - 1].
+    for index, turn in enumerate(scenario.turns):
+        if not turn.expect_missing:
+            continue
+        name = f"turn {index + 1} leaves {list(turn.expect_missing)} missing"
+        if index + 1 >= len(replies):
+            checks.append(Check(name, False, "turn not reached"))
+            continue
+        missing = replies[index + 1].turn.missing_mandatory_info
+        passed = set(turn.expect_missing) <= set(missing)
+        checks.append(Check(name, passed, f"missing: {missing}"))
+    return checks
+
+
+# --- Run ---
+
+
+async def _resume(
+    factory: async_sessionmaker[AsyncSession],
+    client: AnthropicClient,
+    loader: PromptLoader,
+) -> tuple[AsyncSession, GeneratorInterview, str]:
+    """A new session and a new instance resuming the only stored conversation."""
+    session = factory()
+    conversation_id = (await session.exec(select(ConversationTable.id))).one()
+    interview = GeneratorInterview(client, loader, session)
+    await interview.resume(conversation_id)
+    return session, interview, conversation_id
+
+
+async def _play(
+    scenario: Scenario,
+    factory: async_sessionmaker[AsyncSession],
+    client: AnthropicClient,
+    loader: PromptLoader,
+) -> tuple[list[Reply], int | None, str]:
+    """Play the scenario; return the replies, the concluding turn and the id."""
+    session = factory()
+    interview = GeneratorInterview(client, loader, session)
+    replies: list[Reply] = []
+    concluded_on: int | None = None
+    conversation_id = ""
+    try:
+        opening = await interview.start()
+        replies.append(Reply("opening", opening))
+        _print_turn("Agent  (opening)", opening.message)
+        for index, turn in enumerate(scenario.turns):
+            if index == scenario.resume_after:
+                await session.close()
+                session, interview, conversation_id = await _resume(
+                    factory, client, loader
+                )
+                print(
+                    f"\n  — Resumed conversation {conversation_id} in a new session —"
+                )
+            label = f"turn {index + 1}"
+            _print_turn(f"User   ({label})", turn.text)
+            response = await interview.reply(turn.text)
+            replies.append(Reply(label, response))
+            _print_turn(f"Agent  ({label})", response.message)
+            if response.missing_mandatory_info:
+                print(f"\n  Still missing: {response.missing_mandatory_info}")
+            if response.ready_to_generate:
+                print("\n  ✓ ready_to_generate = True")
+                concluded_on = index
+                break
+    except _INTERVIEW_ERRORS as exc:
+        print(f"\nERROR after {len(replies)} replies: {type(exc).__name__}: {exc}")
+        sys.exit(1)
+    finally:
+        await session.close()
+    return replies, concluded_on, conversation_id
+
+
+def _report(scenario: Scenario, checks: list[Check], emoji: int) -> bool:
+    print()
+    _hr("═")
+    print(f"  Checks — scenario {scenario.name}")
+    _hr("═")
+    for check in checks:
+        status = "PASS" if check.passed else "FAIL"
+        print(f"  {status}  {check.name}")
+        if check.detail:
+            print(f"        {check.detail}")
+    print(f"  INFO  emoji in the Generator's replies: {emoji}")
+    print("\n  To read in the transcript above:")
+    for item in scenario.read_by_a_human:
+        print(f"  - {item}")
+    failed = sum(not check.passed for check in checks)
+    print(f"\n  {len(checks) - failed} passed, {failed} failed")
+    _hr("═")
+    print()
+    return failed == 0
+
+
 async def run() -> None:
     parser = argparse.ArgumentParser(description="Generator Agent interview smoke")
+    parser.add_argument("--scenario", choices=sorted(SCENARIOS), default="alex")
     parser.add_argument("--llm-debug", action="store_true", help=LLM_DEBUG_HELP)
-    configure_llm_logging(parser.parse_args().llm_debug)
+    args = parser.parse_args()
+    configure_llm_logging(args.llm_debug)
+    scenario = SCENARIOS[args.scenario]
+    # A misspelt field would only fail after the paid calls: refuse it before.
+    unknown = {
+        name
+        for expect in scenario.expectations
+        for name in expect.fields
+        if name not in BusinessContext.model_fields
+    }
+    if unknown:
+        print(
+            f"ERROR: unknown BusinessContext fields in the scenario: {sorted(unknown)}"
+        )
+        sys.exit(1)
     _load_env()
 
     api_key = os.getenv("ANTHROPIC_API_KEY")
@@ -128,88 +278,50 @@ async def run() -> None:
         print(f"ERROR: {exc}")
         sys.exit(1)
 
-    total_turns = len(_SCRIPTED_TURNS) + len(_CLOSING_TURNS)
     print()
     _hr("═")
-    print("  Smoke test — Generator Agent Interview")
-    print(f"  Model: {client.model}  |  Max turns: {total_turns}")
+    print(f"  Smoke test — Generator Agent Interview — scenario {scenario.name}")
+    print(f"  Model: {client.model}  |  Max turns: {len(scenario.turns)}")
     _hr("═")
 
     # The production factories: schema version guard, `expire_on_commit=False`.
+    # In memory, every session shares one connection, so a new session sees the
+    # conversation stored by the first one.
     engine = make_engine("sqlite+aiosqlite://")
     await create_db_and_tables(engine)
+    factory = make_session_factory(engine)
+    loader = PromptLoader(Path(__file__).parent.parent / "adjents" / "prompts")
 
-    prompts_dir = Path(__file__).parent.parent / "adjents" / "prompts"
-    loader = PromptLoader(prompts_dir)
+    replies, concluded_on, conversation_id = await _play(
+        scenario, factory, client, loader
+    )
+    checks = _turn_checks(scenario, replies, concluded_on)
+    checks += _format_checks(replies)
 
-    async with make_session_factory(engine)() as session:
-        interview = GeneratorInterview(client, loader, session)
-
-        try:
-            opening = await interview.start()
-        except (InterviewError, LLMResponseError, LLMOutputValidationError) as exc:
-            print(f"\nERROR during start(): {type(exc).__name__}: {exc}")
-            sys.exit(1)
-
-        _print_turn("Agent  (opening)", opening.message)
-        completed = False
-
-        for i, user_text in enumerate(_SCRIPTED_TURNS, 1):
-            _print_turn(f"User   (turn {i})", user_text)
-            try:
-                response = await interview.reply(user_text)
-            except (InterviewError, LLMResponseError, LLMOutputValidationError) as exc:
-                print(f"\nERROR on turn {i}: {type(exc).__name__}: {exc}")
-                sys.exit(1)
-            _print_turn(f"Agent  (turn {i})", response.message)
-            if response.missing_mandatory_info:
-                print(f"\n  Still missing: {response.missing_mandatory_info}")
-            if response.ready_to_generate:
-                print("\n  ✓ ready_to_generate = True")
-                completed = True
-                break
-
-        if not completed:
-            print("\n  — Scripted turns exhausted; running closing sequence —")
-            for j, closing_text in enumerate(_CLOSING_TURNS, 1):
-                _print_turn(f"User   (closing {j})", closing_text)
-                try:
-                    response = await interview.reply(closing_text)
-                except (
-                    InterviewError,
-                    LLMResponseError,
-                    LLMOutputValidationError,
-                ) as exc:
-                    print(f"\nERROR on closing turn {j}: {type(exc).__name__}: {exc}")
-                    sys.exit(1)
-                _print_turn(f"Agent  (closing {j})", response.message)
-                if response.ready_to_generate:
-                    print("\n  ✓ ready_to_generate = True")
-                    completed = True
-                    break
-
-        print()
-        _hr("═")
+    async with factory() as session:
         rows = (await session.exec(select(BusinessContextTable))).all()
-        if rows:
-            bc = business_context_from_table(rows[0])
-            print("  ✓ BusinessContext created")
-            print(f"  business_name     : {bc.business_name}")
-            print(f"  founder_name      : {bc.founder_name}")
-            print(f"  language          : {bc.language}")
-            print(f"  legal_status      : {bc.legal_status}")
-            print(f"  domains_to_staff  : {bc.domains_to_staff}")
-            print(f"  user_availability : {bc.user_availability}")
-            print(f"  tasks_to_delegate : {len(bc.tasks_to_delegate)} items")
-            print(f"  conversation_id   : {bc.conversation_id}")
-        else:
-            print("  ✗ No BusinessContext — interview did not reach ready_to_generate.")
-            print("    Extend _SCRIPTED_TURNS or _CLOSING_TURNS to cover more ground.")
-            sys.exit(1)
-        _hr("═")
+    if rows:
+        context = business_context_from_table(rows[0])
         print()
+        _hr("═")
+        print("  BusinessContext")
+        _hr("═")
+        for name, value in context.model_dump().items():
+            print(f"  {name:<28}: {value}")
+        checks.append(
+            Check(
+                "context of the resumed conversation",
+                context.conversation_id == conversation_id,
+                f"context {context.conversation_id}, resumed {conversation_id}",
+            )
+        )
+        checks += [_check_expectation(context, e) for e in scenario.expectations]
+    else:
+        checks.append(Check("a BusinessContext exists", False, "none stored"))
 
     await engine.dispose()
+    if not _report(scenario, checks, _emoji_count(replies)):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
