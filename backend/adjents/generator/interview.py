@@ -24,8 +24,8 @@ client from `LLMRouter.get_generator_client()`, a `PromptLoader` and an
 `generator/extract_business_context` (system prompt of the extraction) and
 `generator/output_correction`. Persistence goes through `db/convert`.
 
-Entry points: `GeneratorInterview` (`start()`, `reply()`, `resume()`) and
-`InterviewError` with its subclasses.
+Entry point: `GeneratorInterview` (`start()`, `reply()`, `resume()`); its errors
+are in `generator/interview_errors.py`.
 
 Related ADRs: 0002 (domain models vs tables), 0012 (LLM call contract, amended for
 structured outputs and the retry of invalid output).
@@ -48,6 +48,12 @@ from adjents.db.convert import (
     message_to_table,
 )
 from adjents.db.tables import BusinessContextTable, ConversationTable, MessageTable
+from adjents.generator.interview_errors import (
+    ConversationCorruptedError,
+    ConversationNotFoundError,
+    InterviewCompletedError,
+    InterviewNotStartedError,
+)
 from adjents.generator.models import (
     BusinessContext,
     BusinessContextExtraction,
@@ -64,71 +70,6 @@ _GENERATOR_ID = "generator"
 # Interim: moves into the router's per-role table in step 10 (ADR 0012).
 _TURN_EFFORT: Effort = "medium"
 _EXTRACTION_EFFORT: Effort = "medium"
-
-
-class InterviewError(Exception):
-    """Root of the interview's own errors; never raised itself.
-
-    Its subclasses report a call made out of order (`InterviewNotStartedError`), a
-    conversation `resume()` cannot use (`ConversationNotFoundError`,
-    `ConversationCorruptedError`) and a reply after the conclusion
-    (`InterviewCompletedError`). Errors of the LLM call (`LLMResponseError`,
-    `LLMOutputValidationError`) and of the database are not wrapped: they
-    propagate unchanged, except a closing write refused because another instance
-    concluded first, raised as `InterviewCompletedError`.
-    """
-
-
-class InterviewNotStartedError(InterviewError):
-    """`reply()` was called before `start()` or `resume()`."""
-
-    def __init__(self) -> None:
-        super().__init__("Interview not started: call start() or resume() first.")
-
-
-class ConversationNotFoundError(InterviewError):
-    """No stored conversation has the id given to `resume()`.
-
-    Attributes:
-        conversation_id: The id that was looked up.
-    """
-
-    def __init__(self, *, conversation_id: str) -> None:
-        super().__init__(f"Conversation {conversation_id!r} not found.")
-        self.conversation_id = conversation_id
-
-
-class ConversationCorruptedError(InterviewError):
-    """A stored conversation lists messages that are not in the database.
-
-    Raised by `resume()` instead of resuming from an incomplete transcript. The
-    message names ids only, never content.
-
-    Attributes:
-        conversation_id: The conversation being resumed.
-        missing_message_ids: Ids listed by the conversation without a stored
-            message, in conversation order.
-    """
-
-    def __init__(self, *, conversation_id: str, missing_message_ids: list[str]) -> None:
-        super().__init__(
-            f"Conversation {conversation_id!r} lists {len(missing_message_ids)} "
-            f"message(s) missing from the database: {missing_message_ids}."
-        )
-        self.conversation_id = conversation_id
-        self.missing_message_ids = missing_message_ids
-
-
-class InterviewCompletedError(InterviewError):
-    """The interview is complete (its business context exists): no reply accepted.
-
-    Attributes:
-        conversation_id: The completed conversation.
-    """
-
-    def __init__(self, *, conversation_id: str) -> None:
-        super().__init__(f"Interview {conversation_id!r} is complete.")
-        self.conversation_id = conversation_id
 
 
 class GeneratorInterview:

@@ -51,10 +51,10 @@ from adjents.db.convert import (
     message_from_table,
 )
 from adjents.db.tables import BusinessContextTable, ConversationTable, MessageTable
-from adjents.generator.interview import (
+from adjents.generator.interview import GeneratorInterview
+from adjents.generator.interview_errors import (
     ConversationCorruptedError,
     ConversationNotFoundError,
-    GeneratorInterview,
     InterviewCompletedError,
     InterviewError,
     InterviewNotStartedError,

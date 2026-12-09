@@ -39,7 +39,8 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from adjents.db.convert import business_context_from_table
 from adjents.db.engine import create_db_and_tables, make_engine, make_session_factory
 from adjents.db.tables import BusinessContextTable, ConversationTable
-from adjents.generator.interview import GeneratorInterview, InterviewError
+from adjents.generator.interview import GeneratorInterview
+from adjents.generator.interview_errors import InterviewError
 from adjents.generator.models import BusinessContext, InterviewTurn
 from adjents.llm.anthropic_client import AnthropicClient
 from adjents.llm.errors import LLMOutputValidationError, LLMResponseError
