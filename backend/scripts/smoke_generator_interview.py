@@ -4,6 +4,7 @@ Linked feature : feat/generator-agent-interview
 Key files      : adjents/generator/interview.py
                  adjents/prompts/generator/interview.md
                  adjents/prompts/generator/extract_business_context.md
+                 adjents/prompts/generator/output_correction.md
                  scripts/_interview_scenarios.py (the scenarios)
 
 Plays one scripted scenario against the real Anthropic API (model chosen by
@@ -51,6 +52,8 @@ _INTERVIEW_ERRORS = (InterviewError, LLMResponseError, LLMOutputValidationError)
 
 @dataclass(frozen=True)
 class Check:
+    """One automatic check of the run: its name, its outcome, what was found."""
+
     name: str
     passed: bool
     detail: str = ""
@@ -87,10 +90,12 @@ def _load_env() -> None:
 
 
 def _normalized(text: str) -> str:
+    """`text` for a comparison ignoring case, with hyphens read as spaces."""
     return text.casefold().replace("-", " ")
 
 
 def _check_expectation(context: BusinessContext, expect: Expect) -> Check:
+    """Check one expected fact of the extracted context (rules: `FieldRule`)."""
     values = [getattr(context, name) for name in expect.fields]
     name = f"{' + '.join(expect.fields)} {expect.rule} {expect.value!r}"
     shown = values[0] if len(values) == 1 else values
@@ -111,7 +116,7 @@ def _check_expectation(context: BusinessContext, expect: Expect) -> Check:
 
 
 def _format_checks(replies: list[Reply]) -> list[Check]:
-    """F104: the chat window shows the text as written, markdown symbols included.
+    """The chat window shows the text as written, markdown symbols included.
 
     Only the symbols that read badly as plain text fail a check: bold and headings.
     """
@@ -157,6 +162,7 @@ def _dash_lines(replies: list[Reply]) -> str:
 def _turn_checks(
     scenario: Scenario, replies: list[Reply], concluded_on: int | None
 ) -> list[Check]:
+    """Where the interview concluded, and the items each marked turn leaves missing."""
     if concluded_on is None:
         conclusion = Check("concludes on a 'yes' turn", False, "never concluded")
     else:
@@ -242,6 +248,7 @@ async def _play(
 
 
 def _report(scenario: Scenario, checks: list[Check], info: list[str]) -> bool:
+    """Print the checks, the information and the reading list; True if all passed."""
     print()
     _hr("═")
     print(f"  Checks — scenario {scenario.name}")

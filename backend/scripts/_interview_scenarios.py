@@ -7,7 +7,8 @@ real model as they are written here; the expectations are checked against the
 Generator's questions, so the checks bear on the outcome (where the interview
 concludes, the extracted facts), never on the order of the questions.
 
-- `alex`: the role-play persona in English, the turns of the first paid run.
+- `alex`: the role-play persona in English, the turns of the first paid run; turns 3
+  and 4 also answer two questions the current prompt asks.
 - `fr`: a French-speaking user working under her own name (no business name).
 - `noname`: a user who gives a business name early and their own name only after
   saying yes to the closing questions.
@@ -78,7 +79,8 @@ class Scenario:
     resume_after: int = 3
 
 
-# --- alex: the role-play persona (docs/specs/...-interview-roleplay.md) ---
+# --- alex: the role-play persona ---
+# (docs/specs/2026-05-20-generator-agent-interview-roleplay.md)
 
 _ALEX_TURNS = (
     Turn(
