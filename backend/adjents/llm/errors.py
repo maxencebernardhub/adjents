@@ -24,7 +24,7 @@ fails validation; `error_location()`, the form of a failing location in that err
 message and in the retry feedback.
 
 Related ADRs: 0012 (provider-neutral LLM call contract, amended for structured
-outputs).
+outputs and the retry of invalid output).
 """
 
 from pydantic import ValidationError

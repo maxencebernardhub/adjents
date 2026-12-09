@@ -1196,7 +1196,7 @@ absolute path) is rejected.
 | --- | --- |
 | Onboarding interview starts | `generator/interview` |
 | The interview concludes: extract the business context | `generator/extract_business_context` |
-| An interview turn or the extraction returns invalid output | `generator/output_correction` |
+| Every interview turn and the extraction (the text is sent only with a retry) | `generator/output_correction` |
 | Generator produces the org | `generator/org_generation` |
 | Post-generation team setup: agent introduction | `agent/intro` |
 | Post-generation team setup: extract adjustments | `agent/extract_agent_adjustments` |

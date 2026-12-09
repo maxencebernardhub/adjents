@@ -139,6 +139,8 @@ class GeneratorInterview:
             LLMResponseError: The response is refused, truncated or otherwise
                 unusable.
             LLMOutputValidationError: The reply fails validation twice.
+            anthropic.APIError: A transport error of the SDK (rate limit, server
+                error, network), unchanged; mapped in step 10.
             SQLAlchemyError: The write fails; the session is rolled back.
         """
         if self._conversation is not None:
@@ -190,6 +192,8 @@ class GeneratorInterview:
                 truncated or otherwise unusable.
             LLMOutputValidationError: A reply (turn or extraction) fails validation
                 twice.
+            anthropic.APIError: A transport error of the SDK (rate limit, server
+                error, network), unchanged; mapped in step 10.
             SQLAlchemyError: Any other write failure; the session is rolled back.
         """
         if self._conversation is None:

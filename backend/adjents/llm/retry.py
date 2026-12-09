@@ -19,7 +19,7 @@ Place in the flow: called by an orchestrator in place of
 Entry point: `complete_structured_with_retry()`.
 
 Related ADRs: 0012 (provider-neutral LLM call contract, amended for structured
-outputs).
+outputs and the retry of invalid output).
 """
 
 from pydantic import BaseModel

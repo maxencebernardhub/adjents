@@ -28,8 +28,8 @@ from `complete_structured()`, through the retry helper (`llm/retry.py`).
 Entry points: `InterviewTurn`, `MandatoryItem`, `BusinessContextExtraction`,
 `BusinessContext`.
 
-Related ADRs: 0002 (domain models vs tables), 0012 (LLM call contract, structured
-outputs amendment).
+Related ADRs: 0002 (domain models vs tables), 0012 (LLM call contract, amended for
+structured outputs and LLM output types).
 """
 
 from typing import Annotated, Literal, Self
