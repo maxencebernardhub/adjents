@@ -55,6 +55,7 @@ from adjents.generator.interview import GeneratorInterview
 from adjents.generator.interview_errors import (
     ConversationCorruptedError,
     ConversationNotFoundError,
+    InterviewAlreadyStartedError,
     InterviewCompletedError,
     InterviewNotStartedError,
 )
@@ -936,6 +937,71 @@ async def test_reply_after_resuming_a_completed_interview_raises(
 
     assert mock_client.complete_structured.await_count == 3
     assert len(await _committed(async_session, BusinessContextTable)) == 1
+
+
+async def test_a_second_start_raises_without_an_llm_call(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+    async_session: AsyncSession,
+) -> None:
+    """An instance holds one conversation: a second `start()` is refused."""
+    await interview.start()
+    (row,) = await _committed(async_session, ConversationTable)
+
+    with pytest.raises(InterviewAlreadyStartedError) as excinfo:
+        await interview.start()
+
+    assert excinfo.value.conversation_id == row.id
+    assert mock_client.complete_structured.await_count == 1
+    assert len(await _committed(async_session, ConversationTable)) == 1
+
+
+async def test_start_after_resume_raises_without_an_llm_call(
+    interview: GeneratorInterview,
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    await interview.start()
+    (row,) = await _committed(async_session, ConversationTable)
+    resumed = GeneratorInterview(mock_client, loader, async_session)
+    await resumed.resume(row.id)
+
+    with pytest.raises(InterviewAlreadyStartedError) as excinfo:
+        await resumed.start()
+
+    assert excinfo.value.conversation_id == row.id
+    assert mock_client.complete_structured.await_count == 1
+    assert len(await _committed(async_session, ConversationTable)) == 1
+
+
+async def test_resume_on_a_started_interview_raises_without_a_query(
+    mock_client: MagicMock,
+    loader: PromptLoader,
+    async_session: AsyncSession,
+) -> None:
+    """The instance keeps its own conversation: its next reply replays it alone."""
+    opening = _turn("Who are you?")
+    mock_client.complete_structured.side_effect = [opening, _turn("Hi!"), _turn("Q2?")]
+    first = GeneratorInterview(mock_client, loader, async_session)
+    await first.start()
+    (first_row,) = await _committed(async_session, ConversationTable)
+    await GeneratorInterview(mock_client, loader, async_session).start()
+    rows = await _committed(async_session, ConversationTable)
+    (other_id,) = [row.id for row in rows if row.id != first_row.id]
+
+    with _recorded_sql(async_session) as statements:
+        with pytest.raises(InterviewAlreadyStartedError) as excinfo:
+            await first.resume(other_id)
+
+    assert statements == []
+    assert excinfo.value.conversation_id == first_row.id
+    await first.reply("I am Alex.")
+    assert mock_client.complete_structured.await_args.args[0] == [
+        {"role": "user", "content": _KICKOFF},
+        _replayed(opening),
+        {"role": "user", "content": "I am Alex."},
+    ]
 
 
 # --- Failed commit ---

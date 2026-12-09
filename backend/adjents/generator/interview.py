@@ -51,6 +51,7 @@ from adjents.db.tables import BusinessContextTable, ConversationTable, MessageTa
 from adjents.generator.interview_errors import (
     ConversationCorruptedError,
     ConversationNotFoundError,
+    InterviewAlreadyStartedError,
     InterviewCompletedError,
     InterviewNotStartedError,
 )
@@ -78,8 +79,8 @@ class GeneratorInterview:
     Lifecycle: `start()` opens a new conversation, or `resume()` reloads a stored
     one; then `reply()` sends each user message until a turn concludes
     (`ready_to_generate`). From then on the interview is complete and `reply()`
-    raises `InterviewCompletedError`. An instance holds one conversation: `start()`
-    is called once, on a new instance.
+    raises `InterviewCompletedError`. An instance holds one conversation: once
+    `start()` or `resume()` has succeeded, both raise `InterviewAlreadyStartedError`.
 
     Storage: a `Conversation` row lists the message ids in order. The kickoff, the
     first `user` turn, is stored as a user message. A Generator message holds the
@@ -129,6 +130,8 @@ class GeneratorInterview:
             The opening turn.
 
         Raises:
+            InterviewAlreadyStartedError: The instance already holds a
+                conversation; raised before any LLM call.
             ValueError: The interview prompt's `kickoff_message` is missing, blank
                 or not text; raised before any LLM call.
             LLMResponseError: The response is refused, truncated or otherwise
@@ -136,6 +139,8 @@ class GeneratorInterview:
             LLMOutputValidationError: The reply fails validation twice.
             SQLAlchemyError: The write fails; the session is rolled back.
         """
+        if self._conversation is not None:
+            raise InterviewAlreadyStartedError(conversation_id=self._conversation.id)
         prompt = self._loader.get("generator/interview")
         kickoff = prompt.frontmatter.get("kickoff_message")
         if not isinstance(kickoff, str) or not kickoff.strip():
@@ -227,11 +232,15 @@ class GeneratorInterview:
             conversation_id: Id of the interview's `Conversation`.
 
         Raises:
+            InterviewAlreadyStartedError: The instance already holds a
+                conversation; raised before any query.
             ConversationNotFoundError: No conversation has this id.
             ConversationCorruptedError: The conversation lists messages missing
                 from the database.
             ValueError: A stored row is malformed (`db/convert`).
         """
+        if self._conversation is not None:
+            raise InterviewAlreadyStartedError(conversation_id=self._conversation.id)
         result = await self._session.exec(
             select(ConversationTable).where(ConversationTable.id == conversation_id)
         )

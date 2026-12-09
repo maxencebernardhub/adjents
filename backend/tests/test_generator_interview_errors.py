@@ -13,6 +13,7 @@ import pytest
 from adjents.generator.interview_errors import (
     ConversationCorruptedError,
     ConversationNotFoundError,
+    InterviewAlreadyStartedError,
     InterviewCompletedError,
     InterviewError,
     InterviewNotStartedError,
@@ -45,8 +46,13 @@ from adjents.generator.interview_errors import (
             "Interview 'conv-1' is complete.",
             {"conversation_id": "conv-1"},
         ),
+        (
+            InterviewAlreadyStartedError(conversation_id="conv-1"),
+            "Interview 'conv-1' already started: use a new instance.",
+            {"conversation_id": "conv-1"},
+        ),
     ],
-    ids=["not-started", "not-found", "corrupted", "completed"],
+    ids=["not-started", "not-found", "corrupted", "completed", "already-started"],
 )
 def test_an_interview_error_holds_its_ids_in_a_fixed_message(
     error: InterviewError, message: str, attributes: dict[str, object]
